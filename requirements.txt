@@ -1,0 +1,7 @@
+requests
+lxml
+pandas
+beautifulsoup4
+fastapi
+uvicorn
+email-validator
