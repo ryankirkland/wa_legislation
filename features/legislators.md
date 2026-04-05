@@ -1,5 +1,16 @@
 # Legislator Pages Feature
 
+**Status:** CORE IMPLEMENTED — Analytics TODO
+- ✅ `legislators` table ingested (158 rows for 2025-26)
+- ✅ `committee_memberships` table ingested (462 rows)
+- ✅ Legislators list page: name, party, district, sponsored count, votes count, committees count
+- ✅ Individual legislator profile page with sponsored bills and committee memberships
+- ❌ Voting analytics by topic not implemented (see `legislator_voting_analytics.md`)
+- ❌ District map not implemented (see `district_map.md`)
+- ❌ No party filter or chamber filter on legislators list
+
+---
+
 ## Product Goal
 Create robust legislator profiles with:
 - sponsorship behavior,

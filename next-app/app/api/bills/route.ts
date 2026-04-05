@@ -15,6 +15,8 @@ export async function GET(req: NextRequest) {
   const search = q.get('q')
   const committee = q.get('committee')
   const governorStage = q.get('governor_stage')
+  const topicsParam = q.get('topics')
+  const topics = topicsParam ? topicsParam.split(',').map((t) => t.trim()).filter(Boolean) : null
 
   const client = getDataClient()
   const payload: Record<string, unknown> = {
@@ -24,6 +26,7 @@ export async function GET(req: NextRequest) {
       onlyActive,
       committee,
       governorStage,
+      topics,
       limit,
       offset,
     }),

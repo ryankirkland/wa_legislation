@@ -240,10 +240,34 @@ export type SearchResults = {
   committees: Array<{ committee_id: number; agency: string | null; name: string | null }>
 }
 
+export type AppointmentItem = {
+  bill_id: string
+  bill_number: number
+  nominee: string
+  introduced_date: string | null
+  committee: string | null
+  confirmation_status: 'Confirmed' | 'Returned to Rules' | 'Pending'
+  confirmed_date: string | null
+  yeas: number | null
+  nays: number | null
+}
+
+export type SessionStats = {
+  total_bills: number
+  bills_signed: number
+  bills_vetoed: number
+  introduced_this_week: number
+  upcoming_meetings: number
+}
+
 export type DataClient = {
   health(): { status: 'ok' }
   listBiennia(): string[]
+  sessionStats(biennium: string): SessionStats
+  listAppointments(args: { biennium: string; search?: string | null; committee?: string | null; status?: string | null }): AppointmentItem[]
   listCommitteesForFilter(biennium: string): string[]
+  listTopicsForFilter(biennium: string): Array<{ topic: string; bill_count: number }>
+  billTopicTags(biennium: string, billNumber: number): string[]
   search(args: { biennium: string; q: string; limit: number }): SearchResults
   homeSummary(args: { biennium: string; limit: number }): HomeSummary
   latestBillActivity(args: { biennium: string }): LatestBillActivity | null
@@ -253,6 +277,7 @@ export type DataClient = {
     onlyActive?: boolean
     committee?: string | null
     governorStage?: string | null
+    topics?: string[] | null
     limit: number
     offset: number
   }): BillFeedItem[]

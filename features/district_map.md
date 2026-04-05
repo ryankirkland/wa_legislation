@@ -1,5 +1,12 @@
 # District Map Feature (Legislator Coverage + Click-to-Filter)
 
+**Status:** NOT IMPLEMENTED
+- ✅ `legislators.district` field populated for all 158 legislators
+- ❌ `legislative_district_boundaries` table not created
+- ❌ No boundary geometry ingested
+- ❌ No map component built
+
+
 ## Product Goal
 Add Washington legislative district maps to the application so users can:
 - see the district boundary on each legislator profile page, and

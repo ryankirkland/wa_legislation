@@ -1,5 +1,16 @@
 # Bill Detail + AI Summary Feature
 
+**Status:** PARTIALLY IMPLEMENTED
+- ✅ Bill detail page fully built: timeline, sponsors, roll call votes, amendments, version diffs, document links
+- ✅ Text extraction pipeline implemented (`api/text_pipeline.py`, `bill_text_versions`, `bill_text_diffs` tables)
+- ✅ Side-by-side diff viewer with token-level highlighting (`SideBySideDiff.tsx`)
+- ✅ Amendment diffs with targeted instruction parsing
+- ❌ AI summary generation not yet implemented (card shows placeholder text)
+- ❌ Text diffs not yet batch-processed for 2025-26 (run `python -m api.text_pipeline --changed-only --biennium 2025-26`)
+- ❌ `bill_ai_summaries` and `bill_ai_summary_sources` tables not yet created
+
+---
+
 ## Product Goal
 For each bill family, provide:
 - complete lifecycle timeline,

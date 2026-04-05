@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "Next.js dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "next-app", "run", "dev"],
+      "port": 3000,
+      "autoPort": true
+    },
+    {
+      "name": "FastAPI dev",
+      "runtimeExecutable": ".venv/bin/python3",
+      "runtimeArgs": ["-m", "uvicorn", "api.main:app", "--port", "8000", "--loop", "asyncio", "--http", "h11"],
+      "port": 8000
+    }
+  ]
+}

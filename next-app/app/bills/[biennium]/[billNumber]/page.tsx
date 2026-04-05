@@ -6,6 +6,8 @@ import { BillDetailTabs } from '@/components/BillDetailTabs'
 import { BillWorkflowTimeline } from '@/components/BillWorkflowTimeline'
 import type { CommitteeRef } from '@/components/CommitteeLinkedText'
 import { deriveBillWorkflowTimeline } from '@/lib/bill-timeline'
+import { TopicTagList } from '@/components/TopicTagList'
+import { BillIdDisplay } from '@/components/BillIdDisplay'
 
 type Props = { params: Promise<{ biennium: string; billNumber: string }> }
 
@@ -151,6 +153,7 @@ export default async function BillDetailPage({ params }: Props) {
 
   const data = getDataClient().billDetailCore({ biennium: resolved.biennium, billNumber, includeTextAssets: false })
   if (!data) return <p>Bill not found.</p>
+  const topicTags = getDataClient().billTopicTags(resolved.biennium, billNumber)
   const committeeRefs: CommitteeRef[] = getDataClient()
     .committees({ biennium: data.biennium, limit: 1000, offset: 0 })
     .filter((c) => !!c.name)
@@ -167,7 +170,6 @@ export default async function BillDetailPage({ params }: Props) {
     data.variants.map((v) => v.long_description?.trim()).find((v): v is string => !!v) ?? null
   const legalTitle =
     data.variants.map((v) => v.legal_title?.trim()).find((v): v is string => !!v) ?? null
-  const headerTitle = `${displayBillId}: ${longDescription ?? title}`
   const subheading = legalTitle
   const workflowStages = deriveBillWorkflowTimeline(data)
   const inferredStatusChambers = inferStatusHistoryChambers(data.status_events, data.variants)
@@ -226,12 +228,17 @@ export default async function BillDetailPage({ params }: Props) {
     <>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
         <div style={{ minWidth: 0, flex: '1 1 auto' }}>
-          <h1>{headerTitle}</h1>
+          <h1><BillIdDisplay billId={displayBillId} />: {longDescription ?? title}</h1>
           {subheading ? <h2 className="muted" style={{ marginTop: -4, marginBottom: 8 }}>{subheading}</h2> : null}
-          <p className="muted" style={{ marginBottom: 8 }}>
+          <p className="muted" style={{ marginBottom: topicTags.length ? 6 : 8 }}>
             {data.biennium} #{data.bill_number}
             {canonicalVariant?.bill_id ? ` | ${canonicalVariant.bill_id}` : ''}
           </p>
+          {topicTags.length > 0 && (
+            <div style={{ marginBottom: 8 }}>
+              <TopicTagList topics={topicTags} biennium={data.biennium} max={topicTags.length} />
+            </div>
+          )}
         </div>
         <div style={{ flexShrink: 0, paddingTop: 2 }}>
           <FollowButton entityType="bill" entityKey={`${data.biennium}:${data.bill_number}`} label="bill" />

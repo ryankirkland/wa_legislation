@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { getDataClient } from '@/lib/data-client'
+import { PartyBadge } from '@/components/Badges'
 
 type Props = {
   searchParams?: Promise<{ biennium?: string; q?: string }>
@@ -47,7 +48,7 @@ export default async function LegislatorsPage({ searchParams }: Props) {
           {rows.map((r) => (
             <tr key={r.legislator_id}>
               <td><Link href={`/legislators/${r.legislator_id}`}>{r.long_name ?? `Legislator ${r.legislator_id}`}</Link></td>
-              <td>{r.party}</td>
+              <td><PartyBadge party={r.party} /></td>
               <td>{r.district}</td>
               <td>{r.sponsored_bills}</td>
               <td>{r.total_votes}</td>

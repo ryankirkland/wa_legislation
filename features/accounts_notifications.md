@@ -1,5 +1,17 @@
 # Accounts, Follows, And Notifications Feature
 
+**Status:** NOT IMPLEMENTED
+- ✅ Login / Sign Up UI links exist in the navigation
+- ✅ "Following" page exists in navigation
+- ❌ No auth system implemented — Login/Sign Up links go nowhere functional
+- ❌ No user tables, follow tables, or notification tables in the database
+- ❌ No notification delivery infrastructure
+- ❌ The "Following" nav item communicates no value proposition to unauthenticated users
+
+**Note:** The Following/notification value proposition should be clearly communicated on the home page and login screen even before the feature is built — users need to understand *why* they would create an account.
+
+---
+
 ## Product Goal
 Allow users to sign up and receive personalized updates for:
 - followed bills,

@@ -4,7 +4,11 @@ import type { DataClient } from './types'
 export const supabaseDataClient: DataClient = {
   health: () => ({ status: 'ok' }),
   listBiennia: () => { throw new Error('Supabase adapter not configured yet') },
+  sessionStats: () => { throw new Error('Supabase adapter not configured yet') },
+  listAppointments: () => { throw new Error('Supabase adapter not configured yet') },
   listCommitteesForFilter: () => { throw new Error('Supabase adapter not configured yet') },
+  listTopicsForFilter: () => { throw new Error('Supabase adapter not configured yet') },
+  billTopicTags: () => { throw new Error('Supabase adapter not configured yet') },
   search: () => { throw new Error('Supabase adapter not configured yet') },
   homeSummary: () => { throw new Error('Supabase adapter not configured yet') },
   latestBillActivity: () => { throw new Error('Supabase adapter not configured yet') },

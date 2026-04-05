@@ -1,5 +1,17 @@
 # Committee Pages Feature
 
+**Status:** DATA COMPLETE — UI Partial
+- ✅ `committees` table ingested (34 active committees)
+- ✅ `committee_memberships` table ingested (462 memberships)
+- ✅ `committee_meetings` table ingested (2,021 meetings)
+- ✅ `committee_meeting_items` table ingested (8,504 agenda items)
+- ✅ Committees list page renders
+- ❌ Individual committee profile page not fully built (members, meetings, upcoming hearings)
+- ❌ Upcoming meeting schedule not surfaced on committee page
+- ❌ Bill hearing items not linked from committee page to bill detail
+
+---
+
 ## Product Goal
 Deliver committee-specific pages with:
 - committee profile and metadata,

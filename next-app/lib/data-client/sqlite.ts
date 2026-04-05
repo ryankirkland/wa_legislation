@@ -2,6 +2,7 @@ import Database from 'better-sqlite3'
 import path from 'node:path'
 import { getSqlitePath } from '@/lib/config'
 import type {
+  AppointmentItem,
   BillDetail,
   BillFeedItem,
   CommitteeDetail,
@@ -40,7 +41,7 @@ function one<T>(sql: string, params?: Record<string, unknown>): T | undefined {
 
 function tableExists(name: string): boolean {
   return !!one<{ name: string }>(
-    `SELECT name FROM sqlite_master WHERE type = 'table' AND name = @name LIMIT 1`,
+    `SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name = @name LIMIT 1`,
     { name },
   )
 }
@@ -239,6 +240,34 @@ export const sqliteDataClient: DataClient = {
     return rows.map((r) => r.sponsor_name).filter((x): x is string => !!x)
   },
 
+  listTopicsForFilter(biennium) {
+    if (!tableExists('v_bill_topics')) return []
+    return all<{ topic: string; bill_count: number }>(
+      `
+      SELECT topic, COUNT(DISTINCT bill_number) AS bill_count
+      FROM v_bill_topics
+      WHERE biennium = @biennium AND topic IS NOT NULL
+      GROUP BY topic
+      ORDER BY bill_count DESC
+      `,
+      { biennium },
+    )
+  },
+
+  billTopicTags(biennium, billNumber) {
+    if (!tableExists('v_bill_topics')) return []
+    const rows = all<{ topic: string }>(
+      `
+      SELECT DISTINCT topic
+      FROM v_bill_topics
+      WHERE biennium = @biennium AND bill_number = @bill_number AND topic IS NOT NULL
+      ORDER BY topic
+      `,
+      { biennium, bill_number: billNumber },
+    )
+    return rows.map((r) => r.topic)
+  },
+
   search({ biennium, q, limit }) {
     const term = `%${q}%`
     const bills = all<SearchResults['bills'][number]>(
@@ -246,6 +275,7 @@ export const sqliteDataClient: DataClient = {
       SELECT bill_number, bill_id, short_description
       FROM bills
       WHERE biennium = @biennium
+        AND bill_id NOT LIKE 'SGA%'
         AND (bill_id LIKE @q OR short_description LIKE @q OR long_description LIKE @q)
       ORDER BY bill_number
       LIMIT @limit
@@ -294,6 +324,7 @@ export const sqliteDataClient: DataClient = {
           ) AS rn_first
         FROM bills b
         WHERE b.biennium = @biennium
+          AND b.bill_id NOT LIKE 'SGA%'
       )
       SELECT bill_number, bill_id, bill_name, bill_summary, first_introduced_date AS action_date
       FROM ranked
@@ -414,8 +445,80 @@ export const sqliteDataClient: DataClient = {
     ) ?? null
   },
 
-  billList({ biennium, search, onlyActive = false, committee, governorStage, limit, offset }) {
-    const where: string[] = ['b.biennium = @biennium']
+  sessionStats(biennium) {
+    return one<{ total_bills: number; bills_signed: number; bills_vetoed: number; introduced_this_week: number; upcoming_meetings: number }>(
+      `SELECT
+        (SELECT COUNT(DISTINCT bill_number) FROM bills WHERE biennium = @biennium AND bill_id NOT LIKE 'SGA%') AS total_bills,
+        (SELECT COUNT(DISTINCT b.bill_number)
+         FROM bills b JOIN bill_outcomes o ON o.biennium = b.biennium AND o.bill_id = b.bill_id
+         WHERE b.biennium = @biennium AND o.outcome_type = 'governor_signed') AS bills_signed,
+        (SELECT COUNT(DISTINCT b.bill_number)
+         FROM bills b JOIN bill_outcomes o ON o.biennium = b.biennium AND o.bill_id = b.bill_id
+         WHERE b.biennium = @biennium AND o.outcome_type IN ('governor_vetoed','governor_partial_veto')) AS bills_vetoed,
+        (SELECT COUNT(DISTINCT bill_number) FROM bills
+         WHERE biennium = @biennium AND introduced_date >= date('now','-7 days')) AS introduced_this_week,
+        (SELECT COUNT(*) FROM committee_meetings
+         WHERE meeting_date >= date('now') AND meeting_date <= date('now','+7 days')) AS upcoming_meetings`,
+      { biennium },
+    ) ?? { total_bills: 0, bills_signed: 0, bills_vetoed: 0, introduced_this_week: 0, upcoming_meetings: 0 }
+  },
+
+  listAppointments({ biennium, search, committee, status }) {
+    const where: string[] = ["b.biennium = @biennium", "b.bill_id LIKE 'SGA%'"]
+    const params: Record<string, unknown> = { biennium }
+
+    if (search?.trim()) {
+      where.push('b.short_description LIKE @q')
+      params.q = `%${search.trim()}%`
+    }
+    if (committee) {
+      where.push('bc.history_text LIKE @committee_q')
+      params.committee_q = `%${committee}%`
+    }
+    if (status === 'Confirmed') {
+      where.push("e.status LIKE 'SConfirmed%'")
+    } else if (status === 'Returned to Rules') {
+      where.push("e.status LIKE 'SRules%'")
+    } else if (status === 'Pending') {
+      where.push("e.status NOT LIKE 'SConfirmed%' AND e.status NOT LIKE 'SRules%'")
+    }
+
+    return all<AppointmentItem>(
+      `
+      SELECT
+        b.bill_id,
+        b.bill_number,
+        b.short_description AS nominee,
+        b.introduced_date,
+        TRIM(REPLACE(REPLACE(bc.history_text, 'First reading, referred to ', ''), '.', '')) AS committee,
+        CASE
+          WHEN e.status LIKE 'SConfirmed%' THEN 'Confirmed'
+          WHEN e.status LIKE 'SRules%'     THEN 'Returned to Rules'
+          ELSE                                  'Pending'
+        END AS confirmation_status,
+        CASE WHEN e.status LIKE 'SConfirmed%' THEN e.action_date ELSE NULL END AS confirmed_date,
+        CAST(NULLIF(TRIM(SUBSTR(e.history_line,
+          INSTR(e.history_line, 'yeas, ') + 6,
+          INSTR(e.history_line, ';') - INSTR(e.history_line, 'yeas, ') - 6
+        )), '') AS INTEGER) AS yeas,
+        CAST(NULLIF(TRIM(SUBSTR(e.history_line,
+          INSTR(e.history_line, 'nays, ') + 6,
+          INSTR(SUBSTR(e.history_line, INSTR(e.history_line, 'nays, ')), ';') - 1
+        )), '') AS INTEGER) AS nays
+      FROM bills b
+      LEFT JOIN bill_categories bc
+        ON bc.biennium = b.biennium AND bc.bill_id = b.bill_id AND bc.category = '1st Reading'
+      LEFT JOIN bill_status_current e
+        ON e.biennium = b.biennium AND e.bill_id = b.bill_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY b.bill_number DESC
+      `,
+      params,
+    )
+  },
+
+  billList({ biennium, search, onlyActive = false, committee, governorStage, topics, limit, offset }) {
+    const where: string[] = ['b.biennium = @biennium', "b.bill_id NOT LIKE 'SGA%'"]
     const params: Record<string, unknown> = { biennium, limit, offset }
 
     if (onlyActive) where.push('b.active = 1')
@@ -438,13 +541,45 @@ export const sqliteDataClient: DataClient = {
       params.committee_name = committee
     }
     if (governorStage) {
-      where.push("COALESCE(vlo.governor_stage, 'Has not reached governor') = @governor_stage")
+      // Matches against the CASE expression column alias in the ranked CTE
+      where.push(`
+        CASE
+          WHEN go.vetoed       = 1 THEN 'Governor Vetoed'
+          WHEN go.partial_veto = 1 THEN 'Governor Partial Veto'
+          WHEN go.signed       = 1 THEN 'Governor Signed'
+          ELSE 'Has not reached governor'
+        END = @governor_stage
+      `)
       params.governor_stage = governorStage
+    }
+    if (topics && topics.length > 0 && tableExists('v_bill_topics')) {
+      // Build IN clause with positional params for each topic
+      const topicPlaceholders = topics.map((_, i) => `@topic_${i}`).join(', ')
+      where.push(`
+        EXISTS (
+          SELECT 1 FROM v_bill_topics vbt
+          WHERE vbt.biennium = b.biennium
+            AND vbt.bill_number = b.bill_number
+            AND vbt.topic IN (${topicPlaceholders})
+        )
+      `)
+      topics.forEach((t, i) => { params[`topic_${i}`] = t })
     }
 
     return all<BillFeedItem>(
       `
-      WITH ranked AS (
+      WITH gov_outcomes AS (
+        -- Single join + conditional aggregation replaces 3 correlated EXISTS per row (~200x faster)
+        SELECT bv.biennium, bv.bill_number,
+          MAX(CASE WHEN o.outcome_type = 'governor_vetoed'       THEN 1 ELSE 0 END) AS vetoed,
+          MAX(CASE WHEN o.outcome_type = 'governor_partial_veto' THEN 1 ELSE 0 END) AS partial_veto,
+          MAX(CASE WHEN o.outcome_type = 'governor_signed'       THEN 1 ELSE 0 END) AS signed
+        FROM bills bv
+        JOIN bill_outcomes o ON o.biennium = bv.biennium AND o.bill_id = bv.bill_id
+        WHERE bv.biennium = @biennium
+        GROUP BY bv.biennium, bv.bill_number
+      ),
+      ranked AS (
         SELECT
           b.biennium,
           b.bill_number,
@@ -460,10 +595,15 @@ export const sqliteDataClient: DataClient = {
             ORDER BY COALESCE(cs.action_date, b.introduced_date) DESC, b.bill_id
           ) AS rn,
           COUNT(*) OVER (PARTITION BY b.biennium, b.bill_number) AS variants,
-          COALESCE(vlo.governor_stage, 'Has not reached governor') AS governor_stage
+          CASE
+            WHEN go.vetoed       = 1 THEN 'Governor Vetoed'
+            WHEN go.partial_veto = 1 THEN 'Governor Partial Veto'
+            WHEN go.signed       = 1 THEN 'Governor Signed'
+            ELSE 'Has not reached governor'
+          END AS governor_stage
         FROM bills b
         LEFT JOIN bill_status_current cs ON cs.biennium = b.biennium AND cs.bill_id = b.bill_id
-        LEFT JOIN v_bill_latest_outcomes vlo ON vlo.biennium = b.biennium AND vlo.bill_number = b.bill_number
+        LEFT JOIN gov_outcomes go ON go.biennium = b.biennium AND go.bill_number = b.bill_number
         WHERE ${where.join(' AND ')}
       )
       SELECT

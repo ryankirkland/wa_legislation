@@ -751,8 +751,14 @@ def ingest_governor_outcomes(conn, biennia: set[str]) -> int:
     for biennium in sorted(biennia):
         for agency in ("House", "Senate"):
             for outcome_type, endpoint_name, fn in endpoint_specs:
-                root = fn(biennium, agency)
-                infos = parse_legislation_info_list(root)
+                print(f"  [governor] {biennium} {agency} {outcome_type}...")
+                try:
+                    root = fn(biennium, agency)
+                    infos = parse_legislation_info_list(root)
+                except Exception as e:
+                    print(f"  [WARN] governor {biennium} {agency} {outcome_type} failed ({e}), skipping")
+                    db.log_ingest_issue(conn, stage="governor_outcomes", biennium=biennium, message=f"{endpoint_name} {agency} error: {e}")
+                    continue
                 for info in infos:
                     rows.append({
                         "outcome_key": _outcome_key(info["biennium"], info["bill_id"], outcome_type),
@@ -830,28 +836,46 @@ def remove_rejected_heuristic_outcomes(conn, biennia: set[str]) -> int:
 def ingest_legislator_roster(conn, biennia: set[str]) -> int:
     rows = []
     for biennium in sorted(biennia):
-        root = get_legislator_roster_root(biennium)
-        rows.extend(parse_legislator_members(root, biennium))
+        print(f"  [legislators] fetching roster for {biennium}...")
+        try:
+            root = get_legislator_roster_root(biennium)
+            rows.extend(parse_legislator_members(root, biennium))
+        except Exception as e:
+            print(f"  [WARN] legislator roster {biennium} failed ({e}), skipping")
+            db.log_ingest_issue(conn, stage="legislator_roster", biennium=biennium, message=f"GetLegislators error: {e}")
     if rows:
         db.upsert_legislators(conn, rows)
     return len(rows)
 
 
 def ingest_committees_and_members(conn, biennia: set[str]) -> tuple[int, int]:
-    committees_root = get_active_committees_root()
+    print(f"  [committees] fetching active committees...")
+    try:
+        committees_root = get_active_committees_root()
+    except Exception as e:
+        print(f"  [WARN] get_active_committees failed ({e}), skipping committees entirely")
+        db.log_ingest_issue(conn, stage="committees", message=f"GetActiveCommittees error: {e}")
+        return 0, 0
     committees = []
     memberships = []
     for biennium in sorted(biennia):
         parsed = parse_active_committees(committees_root, biennium)
         committees.extend(parsed)
+        print(f"  [committees] fetching members for {len(parsed)} committees ({biennium})...")
         for committee in parsed:
             agency = committee.get("agency")
             committee_name = committee.get("name")
             committee_id = committee.get("committee_id")
             if not agency or not committee_name or committee_id is None:
                 continue
-            members_root = get_active_committee_members_root(agency, committee_name)
-            parsed_members = parse_active_committee_members(members_root, committee_id, biennium)
+            print(f"    [committee members] {agency} {committee_name}...")
+            try:
+                members_root = get_active_committee_members_root(agency, committee_name)
+                parsed_members = parse_active_committee_members(members_root, committee_id, biennium)
+            except Exception as e:
+                print(f"    [WARN] committee members {agency} {committee_name} failed ({e}), skipping")
+                db.log_ingest_issue(conn, stage="committee_members", biennium=biennium, message=f"GetActiveCommitteeMembers {agency} {committee_name} error: {e}")
+                continue
             if not parsed_members:
                 db.log_ingest_issue(
                     conn,
@@ -916,15 +940,23 @@ def ingest_committee_meetings_and_items(
 ) -> tuple[int, int, int]:
     meetings = []
     meeting_committees = []
-    root = get_committee_meetings_root(begin_date, end_date)
-    m1, mc1 = parse_committee_meetings(root, biennia, "GetCommitteeMeetings")
-    meetings.extend(m1)
-    meeting_committees.extend(mc1)
+    try:
+        root = get_committee_meetings_root(begin_date, end_date)
+        m1, mc1 = parse_committee_meetings(root, biennia, "GetCommitteeMeetings")
+        meetings.extend(m1)
+        meeting_committees.extend(mc1)
+    except Exception as e:
+        print(f"  [WARN] get_committee_meetings failed ({e}), skipping")
+        db.log_ingest_issue(conn, stage="committee_meetings", message=f"GetCommitteeMeetings error: {e}")
 
-    revised_root = get_revised_committee_meetings_root(changed_since_date)
-    m2, mc2 = parse_committee_meetings(revised_root, biennia, "GetRevisedCommitteeMeetings")
-    meetings.extend(m2)
-    meeting_committees.extend(mc2)
+    try:
+        revised_root = get_revised_committee_meetings_root(changed_since_date)
+        m2, mc2 = parse_committee_meetings(revised_root, biennia, "GetRevisedCommitteeMeetings")
+        meetings.extend(m2)
+        meeting_committees.extend(mc2)
+    except Exception as e:
+        print(f"  [WARN] get_revised_committee_meetings failed ({e}), skipping")
+        db.log_ingest_issue(conn, stage="committee_meetings", message=f"GetRevisedCommitteeMeetings error: {e}")
 
     # Seed committees discovered only via meetings so FK integrity is preserved.
     committee_seed_rows = []
@@ -958,9 +990,18 @@ def ingest_committee_meetings_and_items(
             continue
         agenda_biennium[m["agenda_id"]] = m.get("biennium")
 
+    total_agendas = len(set(agenda_biennium.keys()))
+    print(f"  [meetings] fetching items for {total_agendas} agendas...")
     items = []
-    for agenda_id in sorted(set(agenda_biennium.keys())):
-        items_root = get_committee_meeting_items_root(agenda_id)
+    for idx, agenda_id in enumerate(sorted(set(agenda_biennium.keys())), 1):
+        if idx % 50 == 0 or idx == total_agendas:
+            print(f"    [meeting items] {idx}/{total_agendas} agendas processed...")
+        try:
+            items_root = get_committee_meeting_items_root(agenda_id)
+        except Exception as e:
+            print(f"    [WARN] meeting items agenda_id={agenda_id} failed ({e}), skipping")
+            db.log_ingest_issue(conn, stage="committee_meeting_items", message=f"GetCommitteeMeetingItems agenda_id={agenda_id} error: {e}")
+            continue
         parsed_items = parse_committee_meeting_items(
             items_root,
             agenda_id=agenda_id,
@@ -1037,7 +1078,9 @@ def ingest_documents_by_class(conn, *, biennia: set[str]) -> tuple[int, int, int
             if bn not in bill_lookup:
                 bill_lookup[bn] = r["bill_id"]
 
+        print(f"  [docs by class] fetching {len(classes)} document classes for {biennium}...")
         for document_class in classes:
+            print(f"    [docs by class] {biennium} '{document_class}'...")
             try:
                 root = get_all_documents_by_class_root(biennium, document_class)
             except Exception as exc:
@@ -1085,25 +1128,33 @@ def ingest_recap_categories(conn, *, biennia: set[str], begin_date: str, end_dat
         """.format(",".join("?" for _ in sorted(biennia))),
         tuple(sorted(biennia)),
     ).fetchall() if biennia else []
-    for b in bills:
+    total_bills = len(bills)
+    print(f"  [recap categories] fetching for {total_bills} bills...")
+    for bill_idx, b in enumerate(bills, 1):
+        if bill_idx % 200 == 0 or bill_idx == total_bills:
+            print(f"    [recap categories] {bill_idx}/{total_bills}...")
         biennium = b["biennium"]
         bill_number = b["bill_number"]
         bill_id = b["bill_id"]
         if bill_number is None:
             continue
-        root = get_legislation_historical_recap_categories_root(
-            biennium,
-            str(int(bill_number)),
-            begin_date,
-            end_date,
-        )
-        parsed = parse_recap_categories(
-            root,
-            biennium=biennium,
-            bill_number=int(bill_number),
-            bill_id=bill_id,
-        )
-        rows.extend(parsed)
+        try:
+            root = get_legislation_historical_recap_categories_root(
+                biennium,
+                str(int(bill_number)),
+                begin_date,
+                end_date,
+            )
+            parsed = parse_recap_categories(
+                root,
+                biennium=biennium,
+                bill_number=int(bill_number),
+                bill_id=bill_id,
+            )
+            rows.extend(parsed)
+        except Exception as e:
+            print(f"    [WARN] recap categories {biennium} bill {bill_number} failed ({e}), skipping")
+            db.log_ingest_issue(conn, stage="recap_categories", biennium=biennium, bill_number=bill_number, bill_id=bill_id, message=f"GetRecapCategories error: {e}")
     if rows:
         db.upsert_bill_categories(conn, rows)
     return len(rows)
@@ -1139,17 +1190,24 @@ def reconcile_missing_status_events(
             """,
             (biennium,),
         ).fetchall()
+        print(f"  [reconcile status] {len(missing)} bills missing status events for {biennium}...")
         for row in missing:
             bill_number = row["bill_number"]
             if bill_number is None:
                 continue
-            root = get_status_changes_by_bill_number_root(
-                biennium,
-                str(int(bill_number)),
-                begin_date,
-                end_date,
-            )
-            events = parse_status_events(root, biennium)
+            print(f"    [reconcile status] fetching by bill number {bill_number}...")
+            try:
+                root = get_status_changes_by_bill_number_root(
+                    biennium,
+                    str(int(bill_number)),
+                    begin_date,
+                    end_date,
+                )
+                events = parse_status_events(root, biennium)
+            except Exception as e:
+                print(f"    [WARN] reconcile status bill {bill_number} failed ({e}), skipping")
+                db.log_ingest_issue(conn, stage="status_reconcile_billnumber", biennium=biennium, bill_number=bill_number, message=f"GetStatusChangesByBillNumber error: {e}")
+                continue
             if events:
                 filtered = [e for e in events if e.get("bill_id") in known_bill_ids]
                 dropped = len(events) - len(filtered)
@@ -1164,8 +1222,14 @@ def reconcile_missing_status_events(
                     db.insert_status_events(conn, filtered)
                     billnumber_event_rows += len(filtered)
 
-        date_range_root = get_status_changes_by_date_range_root(biennium, begin_date, end_date)
-        date_range_events = parse_status_events(date_range_root, biennium)
+        print(f"  [reconcile status] fetching date range events for {biennium}...")
+        try:
+            date_range_root = get_status_changes_by_date_range_root(biennium, begin_date, end_date)
+            date_range_events = parse_status_events(date_range_root, biennium)
+        except Exception as e:
+            print(f"  [WARN] reconcile status date range {biennium} failed ({e}), skipping")
+            db.log_ingest_issue(conn, stage="status_reconcile_daterange", biennium=biennium, message=f"GetStatusChangesByDateRange error: {e}")
+            date_range_events = []
         if date_range_events:
             filtered = [e for e in date_range_events if e.get("bill_id") in known_bill_ids]
             dropped = len(date_range_events) - len(filtered)
@@ -1278,7 +1342,7 @@ def run_data_quality_checks(conn, *, biennia: set[str]) -> dict:
 
 
 # ---------- orchestrator ----------
-def ingest_since(db_path: str, since_date: str, status_begin: str, status_end: str) -> None:
+def ingest_since(db_path: str, since_date: str, status_begin: str, status_end: str, start_from_bill: str | None = None) -> None:
     conn = db.connect(db_path)
     db.init_db(conn)
     run_id = db.start_ingest_run(
@@ -1293,20 +1357,48 @@ def ingest_since(db_path: str, since_date: str, status_begin: str, status_end: s
     try:
         introduced_root = get_legislation_introduced_since_root(since_date)
         legs = introduced_root.xpath("//*[local-name()='Legislation']")
-        print(f"Discovered {len(legs)} items since {since_date}")
+        print(f"Discovered {len(legs)} variant items since {since_date}")
         seen_biennia: set[str] = set()
 
-        for i, leg in enumerate(legs, 1):
+        # Group discovered variants by (biennium, bill_number) so we only
+        # make bill-number-scoped API calls once per unique bill.
+        bill_groups: dict[tuple[str, str], list[str]] = {}
+        for leg in legs:
             biennium = _txt(leg, "./*[local-name()='Biennium'][1]")
-            bill_number = _txt(leg, "./*[local-name()='BillNumber'][1]")  # this is an int in XML but comes through as text
+            bill_number = _txt(leg, "./*[local-name()='BillNumber'][1]")
             bill_id_seed = _txt(leg, "./*[local-name()='BillId'][1]")
             if not biennium or not bill_number or not bill_id_seed:
                 continue
             seen_biennia.add(biennium)
+            key = (biennium, bill_number)
+            if key not in bill_groups:
+                bill_groups[key] = []
+            bill_groups[key].append(bill_id_seed)
 
-            # Hydrate bill details
-            full_leg_root = get_legislation_root(biennium, bill_number)
-            all_legs = full_leg_root.xpath("//*[local-name()='Legislation']")
+        total_variants = sum(len(v) for v in bill_groups.values())
+        print(f"Grouped into {len(bill_groups)} unique bills ({total_variants} variants)")
+
+        if start_from_bill:
+            print(f"Resuming from bill number {start_from_bill} (skipping earlier bills)")
+
+        variant_idx = 0
+        for group_idx, ((biennium, bill_number), variant_ids) in enumerate(bill_groups.items(), 1):
+            # Skip bills before the resume point, but keep variant_idx accurate
+            # Still track seen_biennia so enrichment phases run correctly
+            seen_biennia.add(biennium)
+            if start_from_bill and int(bill_number) < int(start_from_bill):
+                variant_idx += len(variant_ids)
+                continue
+
+            # ---- Bill-number-scoped API calls (once per unique bill) ----
+            try:
+                full_leg_root = get_legislation_root(biennium, bill_number)
+                all_legs = full_leg_root.xpath("//*[local-name()='Legislation']")
+            except Exception as e:
+                print(f"[WARN] {biennium} {bill_number}: get_legislation failed ({e}), skipping bill group")
+                db.log_ingest_issue(conn, stage="get_legislation", biennium=biennium, bill_number=bill_number, bill_id=bill_number, message=f"GetLegislation API error: {e}")
+                variant_idx += len(variant_ids)
+                continue
             bill_map = {}
             for item in all_legs:
                 parsed = parse_legislation_summary_node(item)
@@ -1314,130 +1406,177 @@ def ingest_since(db_path: str, since_date: str, status_begin: str, status_end: s
                     bill_map[parsed["bill_id"]] = parsed
                     db.upsert_bill(conn, parsed)
 
-            bill = bill_map.get(bill_id_seed)
-            if not bill:
-                message = (
-                    "No matching BillId in GetLegislation response "
-                    f"(bill_number={bill_number}, expected={bill_id_seed})"
-                )
-                print(f"[WARN] {biennium} {message}")
-                db.log_ingest_issue(
-                    conn,
-                    stage="get_legislation",
-                    biennium=biennium,
-                    bill_number=bill_number,
-                    bill_id=bill_id_seed,
-                    message=message,
-                )
-                continue
+            try:
+                cur_root = get_current_status_root(biennium, bill_number)
+                cur = parse_current_status(cur_root)
+            except Exception as e:
+                print(f"[WARN] {biennium} {bill_number}: get_current_status failed ({e}), using empty status")
+                db.log_ingest_issue(conn, stage="current_status", biennium=biennium, bill_number=bill_number, bill_id=bill_number, message=f"GetCurrentStatus API error: {e}")
+                cur = {}
 
-            bill_id = bill["bill_id"]
+            try:
+                rc_root = get_rollcalls_root(biennium, bill_number)
+            except Exception as e:
+                print(f"[WARN] {biennium} {bill_number}: get_rollcalls failed ({e}), skipping roll calls")
+                db.log_ingest_issue(conn, stage="roll_calls", biennium=biennium, bill_number=bill_number, bill_id=bill_number, message=f"GetRollCalls API error: {e}")
+                rc_root = None
 
-            print(f"[{i}/{len(legs)}] {biennium} {bill_id}")
-
-            # Current status (snapshot)
-            cur_root = get_current_status_root(biennium, bill_number)
-            cur = parse_current_status(cur_root)
-            if not cur.get("status") and not cur.get("action_date"):
-                db.log_ingest_issue(
-                    conn,
-                    stage="current_status",
-                    biennium=biennium,
-                    bill_number=bill_number,
-                    bill_id=bill_id,
-                    message="Current status response missing status and action_date",
-                )
-            db.upsert_current_status(conn, biennium, bill_id, cur)
-
-            # Status events (history stream)
-            ev_root = get_status_changes_by_bill_id_root(biennium, bill_id, status_begin, status_end)
-            events = parse_status_events(ev_root, biennium)
-            if not events:
-                db.log_ingest_issue(
-                    conn,
-                    stage="status_events",
-                    biennium=biennium,
-                    bill_number=bill_number,
-                    bill_id=bill_id,
-                    message="No status events returned",
-                )
-            db.insert_status_events(conn, events)
-
-            # Sponsors
-            sp_root = get_sponsors_root(biennium, bill_id)
-            sponsors = parse_sponsors(sp_root)
-            missing_ids = [s for s in sponsors if s.get("id") is None]
-            if missing_ids:
-                db.log_ingest_issue(
-                    conn,
-                    stage="sponsors",
-                    biennium=biennium,
-                    bill_number=bill_number,
-                    bill_id=bill_id,
-                    message=f"Sponsors missing id: {len(missing_ids)}",
-                )
-            sponsors = [s for s in sponsors if s.get("id") is not None]
-            if not sponsors:
-                db.log_ingest_issue(
-                    conn,
-                    stage="sponsors",
-                    biennium=biennium,
-                    bill_number=bill_number,
-                    bill_id=bill_id,
-                    message="No sponsors returned",
-                )
-            db.upsert_sponsors(conn, biennium, bill_id, sponsors)
-
-            # Roll calls + votes
-            rc_root = get_rollcalls_root(biennium, bill_number)
-            rollcalls = parse_rollcalls(rc_root, biennium, bill_id)
-            if not rollcalls:
-                db.log_ingest_issue(
-                    conn,
-                    stage="roll_calls",
-                    biennium=biennium,
-                    bill_number=bill_number,
-                    bill_id=bill_id,
-                    message="No roll calls returned",
-                )
-            db.upsert_rollcalls(conn, rollcalls)
-            db.upsert_votes(conn, rollcalls)
-            db.refresh_sponsor_entity_types(conn, biennium=biennium, bill_id=bill_id)
-
-            # Amendments
-            am_root = get_amendments_root(biennium, bill_number)
-            amendments = parse_amendments(am_root, biennium, bill_id)
-            if not amendments:
-                db.log_ingest_issue(
-                    conn,
-                    stage="amendments",
-                    biennium=biennium,
-                    bill_number=bill_number,
-                    bill_id=bill_id,
-                    message="No amendments returned",
-                )
-            db.upsert_amendments(conn, amendments)
-
-            # Documents (MVP: namedLike=bill_number)
-            doc_root = get_documents_root(biennium, bill_number)
-            docs = parse_documents(doc_root, biennium, bill_id)
-            if not docs:
+            try:
+                am_root = get_amendments_root(biennium, bill_number)
+            except Exception as e:
+                print(f"[WARN] {biennium} {bill_number}: get_amendments failed ({e}), skipping amendments")
+                db.log_ingest_issue(conn, stage="amendments", biennium=biennium, bill_number=bill_number, bill_id=bill_number, message=f"GetAmendments API error: {e}")
+                am_root = None
+            try:
+                doc_root = get_documents_root(biennium, bill_number)
+            except Exception as e:
+                print(f"[WARN] {biennium} {bill_number}: documents fetch failed ({e}), skipping documents")
                 db.log_ingest_issue(
                     conn,
                     stage="documents",
                     biennium=biennium,
                     bill_number=bill_number,
-                    bill_id=bill_id,
-                    message="No documents returned",
+                    bill_id=bill_number,
+                    message=f"GetDocuments API error: {e}",
                 )
-            db.upsert_documents(conn, docs)
+                doc_root = None
+
+            # ---- Per-variant processing ----
+            for bill_id_seed in variant_ids:
+                variant_idx += 1
+                bill = bill_map.get(bill_id_seed)
+                if not bill:
+                    message = (
+                        "No matching BillId in GetLegislation response "
+                        f"(bill_number={bill_number}, expected={bill_id_seed})"
+                    )
+                    print(f"[WARN] {biennium} {message}")
+                    db.log_ingest_issue(
+                        conn,
+                        stage="get_legislation",
+                        biennium=biennium,
+                        bill_number=bill_number,
+                        bill_id=bill_id_seed,
+                        message=message,
+                    )
+                    continue
+
+                bill_id = bill["bill_id"]
+
+                print(f"[{variant_idx}/{total_variants}] ({group_idx}/{len(bill_groups)}) {biennium} {bill_id}")
+
+                # Current status — reuse fetched response, upsert per variant
+                if not cur.get("status") and not cur.get("action_date"):
+                    db.log_ingest_issue(
+                        conn,
+                        stage="current_status",
+                        biennium=biennium,
+                        bill_number=bill_number,
+                        bill_id=bill_id,
+                        message="Current status response missing status and action_date",
+                    )
+                db.upsert_current_status(conn, biennium, bill_id, cur)
+
+                # Status events — truly per-variant (API takes bill_id)
+                try:
+                    ev_root = get_status_changes_by_bill_id_root(biennium, bill_id, status_begin, status_end)
+                    events = parse_status_events(ev_root, biennium)
+                except Exception as e:
+                    print(f"[WARN] {biennium} {bill_id}: get_status_changes failed ({e}), skipping status events")
+                    db.log_ingest_issue(conn, stage="status_events", biennium=biennium, bill_number=bill_number, bill_id=bill_id, message=f"GetStatusChanges API error: {e}")
+                    events = []
+                if not events:
+                    db.log_ingest_issue(
+                        conn,
+                        stage="status_events",
+                        biennium=biennium,
+                        bill_number=bill_number,
+                        bill_id=bill_id,
+                        message="No status events returned",
+                    )
+                db.insert_status_events(conn, events)
+
+                # Sponsors — truly per-variant (API takes bill_id)
+                try:
+                    sp_root = get_sponsors_root(biennium, bill_id)
+                    sponsors = parse_sponsors(sp_root)
+                except Exception as e:
+                    print(f"[WARN] {biennium} {bill_id}: get_sponsors failed ({e}), skipping sponsors")
+                    db.log_ingest_issue(conn, stage="sponsors", biennium=biennium, bill_number=bill_number, bill_id=bill_id, message=f"GetSponsors API error: {e}")
+                    sponsors = []
+                missing_ids = [s for s in sponsors if s.get("id") is None]
+                if missing_ids:
+                    db.log_ingest_issue(
+                        conn,
+                        stage="sponsors",
+                        biennium=biennium,
+                        bill_number=bill_number,
+                        bill_id=bill_id,
+                        message=f"Sponsors missing id: {len(missing_ids)}",
+                    )
+                sponsors = [s for s in sponsors if s.get("id") is not None]
+                if not sponsors:
+                    db.log_ingest_issue(
+                        conn,
+                        stage="sponsors",
+                        biennium=biennium,
+                        bill_number=bill_number,
+                        bill_id=bill_id,
+                        message="No sponsors returned",
+                    )
+                db.upsert_sponsors(conn, biennium, bill_id, sponsors)
+
+                # Roll calls + votes — reuse fetched XML, parse per variant
+                rollcalls = parse_rollcalls(rc_root, biennium, bill_id) if rc_root is not None else []
+                if not rollcalls:
+                    db.log_ingest_issue(
+                        conn,
+                        stage="roll_calls",
+                        biennium=biennium,
+                        bill_number=bill_number,
+                        bill_id=bill_id,
+                        message="No roll calls returned",
+                    )
+                db.upsert_rollcalls(conn, rollcalls)
+                db.upsert_votes(conn, rollcalls)
+                db.refresh_sponsor_entity_types(conn, biennium=biennium, bill_id=bill_id)
+
+                # Amendments — reuse fetched XML, parse per variant
+                amendments = parse_amendments(am_root, biennium, bill_id) if am_root is not None else []
+                if not amendments:
+                    db.log_ingest_issue(
+                        conn,
+                        stage="amendments",
+                        biennium=biennium,
+                        bill_number=bill_number,
+                        bill_id=bill_id,
+                        message="No amendments returned",
+                    )
+                db.upsert_amendments(conn, amendments)
+
+                # Documents — reuse fetched XML, parse per variant
+                docs = parse_documents(doc_root, biennium, bill_id) if doc_root is not None else []
+                if not docs:
+                    db.log_ingest_issue(
+                        conn,
+                        stage="documents",
+                        biennium=biennium,
+                        bill_number=bill_number,
+                        bill_id=bill_id,
+                        message="No documents returned",
+                    )
+                db.upsert_documents(conn, docs)
 
             conn.commit()
 
+        print(f"[enrichment] governor outcomes ({sorted(seen_biennia)})...")
         gov_rows = ingest_governor_outcomes(conn, seen_biennia)
         removed_rejected = remove_rejected_heuristic_outcomes(conn, seen_biennia)
+        print(f"[enrichment] legislator roster...")
         legislator_rows = ingest_legislator_roster(conn, seen_biennia)
+        print(f"[enrichment] committees and members...")
         committee_rows, committee_membership_rows = ingest_committees_and_members(conn, seen_biennia)
+        print(f"[enrichment] committee meetings and items...")
         meeting_rows, meeting_committee_rows, meeting_item_rows = ingest_committee_meetings_and_items(
             conn,
             biennia=seen_biennia,
@@ -1445,22 +1584,26 @@ def ingest_since(db_path: str, since_date: str, status_begin: str, status_end: s
             end_date=status_end,
             changed_since_date=status_begin,
         )
+        print(f"[enrichment] recap categories...")
         recap_category_rows = ingest_recap_categories(
             conn,
             biennia=seen_biennia,
             begin_date=status_begin,
             end_date=status_end,
         )
+        print(f"[enrichment] documents by class...")
         class_doc_rows, class_doc_dropped, class_doc_calls = ingest_documents_by_class(
             conn,
             biennia=seen_biennia,
         )
+        print(f"[enrichment] reconciling missing status events...")
         status_by_billnum_rows, status_daterange_rows = reconcile_missing_status_events(
             conn,
             biennia=seen_biennia,
             begin_date=status_begin,
             end_date=status_end,
         )
+        print(f"[enrichment] running data quality checks...")
         dq = run_data_quality_checks(conn, biennia=seen_biennia)
         print(
             "Phase updates: "
@@ -1503,12 +1646,19 @@ def ingest_since(db_path: str, since_date: str, status_begin: str, status_end: s
 
 
 if __name__ == "__main__":
-    # Example:
-    # - since_date: recent start
-    # - status range: wide enough to catch everything
+    import argparse
+    parser = argparse.ArgumentParser(description="Ingest WA Legislature data")
+    parser.add_argument("--db", default="wa_leg.sqlite", help="Path to SQLite database")
+    parser.add_argument("--since", default="2025-01-01", help="Ingest bills introduced since this date (YYYY-MM-DD)")
+    parser.add_argument("--status-begin", default="2025-01-01", help="Start of status event range (YYYY-MM-DD)")
+    parser.add_argument("--status-end", default="2026-12-31", help="End of status event range (YYYY-MM-DD)")
+    parser.add_argument("--start-from", default=None, help="Resume from this bill number (skips earlier bills)")
+    args = parser.parse_args()
+
     ingest_since(
-        db_path="wa_leg.sqlite",
-        since_date="2025-01-01",
-        status_begin="2025-01-01",
-        status_end="2026-12-31",
+        db_path=args.db,
+        since_date=args.since,
+        status_begin=args.status_begin,
+        status_end=args.status_end,
+        start_from_bill=args.start_from,
     )

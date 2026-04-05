@@ -439,6 +439,16 @@ def _create_read_views(conn: sqlite3.Connection) -> None:
             MIN(b.introduced_date) AS introduced_date
           FROM bills b
           GROUP BY b.biennium, b.bill_number
+        ),
+        gov AS (
+          -- Single join + conditional aggregation: ~200x faster than 3 correlated EXISTS per row
+          SELECT bv.biennium, bv.bill_number,
+            MAX(CASE WHEN o.outcome_type = 'governor_vetoed'       THEN 1 ELSE 0 END) AS vetoed,
+            MAX(CASE WHEN o.outcome_type = 'governor_partial_veto' THEN 1 ELSE 0 END) AS partial_veto,
+            MAX(CASE WHEN o.outcome_type = 'governor_signed'       THEN 1 ELSE 0 END) AS signed
+          FROM bills bv
+          JOIN bill_outcomes o ON o.biennium = bv.biennium AND o.bill_id = bv.bill_id
+          GROUP BY bv.biennium, bv.bill_number
         )
         SELECT
           f.biennium,
@@ -447,33 +457,13 @@ def _create_read_views(conn: sqlite3.Connection) -> None:
           f.short_description,
           f.introduced_date,
           CASE
-            WHEN EXISTS (
-              SELECT 1
-              FROM bills bv
-              JOIN bill_outcomes o ON o.biennium = bv.biennium AND o.bill_id = bv.bill_id
-              WHERE bv.biennium = f.biennium
-                AND bv.bill_number = f.bill_number
-                AND o.outcome_type = 'governor_vetoed'
-            ) THEN 'Governor Vetoed'
-            WHEN EXISTS (
-              SELECT 1
-              FROM bills bv
-              JOIN bill_outcomes o ON o.biennium = bv.biennium AND o.bill_id = bv.bill_id
-              WHERE bv.biennium = f.biennium
-                AND bv.bill_number = f.bill_number
-                AND o.outcome_type = 'governor_partial_veto'
-            ) THEN 'Governor Partial Veto'
-            WHEN EXISTS (
-              SELECT 1
-              FROM bills bv
-              JOIN bill_outcomes o ON o.biennium = bv.biennium AND o.bill_id = bv.bill_id
-              WHERE bv.biennium = f.biennium
-                AND bv.bill_number = f.bill_number
-                AND o.outcome_type = 'governor_signed'
-            ) THEN 'Governor Signed'
+            WHEN go.vetoed       = 1 THEN 'Governor Vetoed'
+            WHEN go.partial_veto = 1 THEN 'Governor Partial Veto'
+            WHEN go.signed       = 1 THEN 'Governor Signed'
             ELSE 'Has not reached governor'
           END AS governor_stage
-        FROM family f;
+        FROM family f
+        LEFT JOIN gov go ON go.biennium = f.biennium AND go.bill_number = f.bill_number;
 
         CREATE VIEW IF NOT EXISTS v_legislator_stats AS
         WITH sponsor_counts AS (
@@ -547,6 +537,50 @@ def _create_read_views(conn: sqlite3.Connection) -> None:
         LEFT JOIN membership_counts mc ON mc.committee_id = c.committee_id
         LEFT JOIN meeting_counts mtc ON mtc.committee_id = c.committee_id
         LEFT JOIN item_counts ic ON ic.committee_id = c.committee_id;
+
+        CREATE VIEW IF NOT EXISTS v_bill_topics AS
+        SELECT DISTINCT
+          bc.biennium,
+          b.bill_number,
+          CASE
+            WHEN bc.history_text LIKE '%Appropriations%'
+              OR bc.history_text LIKE '%Ways & Means%'
+              OR bc.history_text LIKE '%Finance%'
+              OR bc.history_text LIKE '%Capital Budget%'
+              THEN 'Fiscal Policy'
+            WHEN bc.history_text LIKE '%referred to Housing%'
+              THEN 'Housing'
+            WHEN bc.history_text LIKE '%Transportation%'
+              THEN 'Transportation'
+            WHEN bc.history_text LIKE '%Labor%'
+              THEN 'Labor & Employment'
+            WHEN bc.history_text LIKE '%Health Care%'
+              OR bc.history_text LIKE '%Health & Long%'
+              THEN 'Health Care'
+            WHEN bc.history_text LIKE '%Human Services%'
+              THEN 'Human Services'
+            WHEN bc.history_text LIKE '%Law & Justice%'
+              OR bc.history_text LIKE '%Community Safety%'
+              OR bc.history_text LIKE '%Civil Rights%'
+              THEN 'Public Safety & Justice'
+            WHEN bc.history_text LIKE '%State Government%'
+              OR bc.history_text LIKE '%Local Government%'
+              THEN 'Government & Elections'
+            WHEN bc.history_text LIKE '%Environment%'
+              OR bc.history_text LIKE '%Agriculture%'
+              THEN 'Environment & Energy'
+            WHEN bc.history_text LIKE '%Education%'
+              OR bc.history_text LIKE '%Postsecondary%'
+              THEN 'Education'
+            WHEN bc.history_text LIKE '%Business%'
+              OR bc.history_text LIKE '%Consumer%'
+              OR bc.history_text LIKE '%Technology%'
+              THEN 'Business & Technology'
+            ELSE NULL
+          END AS topic
+        FROM bill_categories bc
+        JOIN bills b ON b.biennium = bc.biennium AND b.bill_id = bc.bill_id
+        WHERE bc.history_text LIKE 'First reading, referred to%';
         """
     )
 

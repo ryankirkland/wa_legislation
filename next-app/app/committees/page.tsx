@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { getDataClient } from '@/lib/data-client'
+import { AgencyBadge } from '@/components/Badges'
 
 type Props = {
   searchParams?: Promise<{ biennium?: string; q?: string }>
@@ -47,7 +48,7 @@ export default async function CommitteesPage({ searchParams }: Props) {
           {rows.map((r) => (
             <tr key={r.committee_id}>
               <td><Link href={`/committees/${r.committee_id}`}>{r.name ?? `Committee ${r.committee_id}`}</Link></td>
-              <td>{r.agency}</td>
+              <td><AgencyBadge agency={r.agency} /></td>
               <td>{r.memberships}</td>
               <td>{r.meetings}</td>
               <td>{r.hearing_items}</td>

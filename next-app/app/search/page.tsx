@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { getDataClient } from '@/lib/data-client'
+import { PartyBadge, AgencyBadge } from '@/components/Badges'
 
 type Props = {
   searchParams?: Promise<{ biennium?: string; q?: string }>
@@ -58,6 +59,20 @@ function maybeRedirectExactMatch(
   }
 }
 
+// Group bill variants by bill_number, picking the shortest bill_id as primary
+function groupBills(bills: ReturnType<ReturnType<typeof getDataClient>['search']>['bills']) {
+  const map = new Map<number, typeof bills>()
+  for (const b of bills) {
+    const group = map.get(b.bill_number) ?? []
+    group.push(b)
+    map.set(b.bill_number, group)
+  }
+  return Array.from(map.values()).map((group) => {
+    const primary = group.reduce((a, b) => a.bill_id.length <= b.bill_id.length ? a : b)
+    return { primary, variants: group.length }
+  })
+}
+
 export default async function SearchPage({ searchParams }: Props) {
   const client = getDataClient()
   const biennia = client.listBiennia()
@@ -68,6 +83,8 @@ export default async function SearchPage({ searchParams }: Props) {
   if (results && query.length >= 2) {
     maybeRedirectExactMatch(biennium, query, results)
   }
+
+  const groupedBills = results ? groupBills(results.bills) : []
 
   return (
     <>
@@ -97,15 +114,20 @@ export default async function SearchPage({ searchParams }: Props) {
       {results ? (
         <div className="grid two">
           <section className="card">
-            <h3>Bills ({results.bills.length})</h3>
+            <h3>Bills ({groupedBills.length})</h3>
             <div className="table-wrap"><table><thead><tr><th>Bill</th><th>Description</th></tr></thead><tbody>
-              {results.bills.map((b) => (
-                <tr key={`${b.bill_id}-${b.bill_number}`}>
-                  <td><Link href={`/bills/${biennium}/${b.bill_number}`}>{b.bill_id}</Link></td>
-                  <td>{b.short_description}</td>
+              {groupedBills.map(({ primary, variants }) => (
+                <tr key={`${primary.bill_id}-${primary.bill_number}`}>
+                  <td>
+                    <Link href={`/bills/${biennium}/${primary.bill_number}`}>{primary.bill_id}</Link>
+                    {variants > 1 && (
+                      <span className="variant-badge" title={`${variants} versions of this bill`}>+{variants - 1}</span>
+                    )}
+                  </td>
+                  <td>{primary.short_description}</td>
                 </tr>
               ))}
-              {!results.bills.length ? <tr><td colSpan={2}>No bill matches</td></tr> : null}
+              {!groupedBills.length ? <tr><td colSpan={2}>No bill matches</td></tr> : null}
             </tbody></table></div>
           </section>
 
@@ -115,7 +137,7 @@ export default async function SearchPage({ searchParams }: Props) {
               {results.legislators.map((l) => (
                 <tr key={l.legislator_id}>
                   <td><Link href={`/legislators/${l.legislator_id}`}>{l.long_name ?? l.legislator_id}</Link></td>
-                  <td>{l.party}</td>
+                  <td><PartyBadge party={l.party} /></td>
                   <td>{l.district}</td>
                 </tr>
               ))}
@@ -128,7 +150,7 @@ export default async function SearchPage({ searchParams }: Props) {
             <div className="table-wrap"><table><thead><tr><th>Agency</th><th>Name</th></tr></thead><tbody>
               {results.committees.map((c) => (
                 <tr key={c.committee_id}>
-                  <td>{c.agency}</td>
+                  <td><AgencyBadge agency={c.agency} /></td>
                   <td><Link href={`/committees/${c.committee_id}`}>{c.name ?? c.committee_id}</Link></td>
                 </tr>
               ))}
