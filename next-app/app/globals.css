@@ -1402,8 +1402,23 @@ a.topic-tag:hover {
   border-color: rgba(5, 71, 42, 0.3);
 }
 
-.bill-workflow-stage-pending .bill-workflow-card {
+.bill-workflow-stage-upcoming .bill-workflow-card {
   opacity: 0.72;
+}
+/* "gap": an earlier step with no recorded action even though a later step
+   completed. Amber + dashed so it never reads as a confident "done" state
+   the way the old green "Pending" dot did. */
+.bill-workflow-stage-gap .bill-workflow-dot {
+  background: #fff;
+  border-style: dashed;
+  border-color: #b7791f;
+}
+.bill-workflow-stage-gap .bill-workflow-card {
+  border-color: rgba(183, 121, 31, 0.35);
+}
+.bill-workflow-stage-gap .bill-workflow-stage-label,
+.bill-workflow-stage-gap .bill-workflow-stage-date {
+  color: #b7791f;
 }
 
 .hero-panel {

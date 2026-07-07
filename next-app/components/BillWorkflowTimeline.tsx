@@ -10,6 +10,11 @@ function stageLabel(stage: BillWorkflowStage): string {
   return stage.chamber ? `${stage.chamber}: ${stage.label}` : stage.label
 }
 
+function stageDateLabel(stage: BillWorkflowStage): string {
+  if (stage.date) return stage.date
+  return stage.state === 'gap' ? 'No recorded action' : 'Not yet reached'
+}
+
 function truncateStatus(value: string): { preview: string; truncated: boolean } {
   const text = value.trim()
   if (text.length <= TIMELINE_STATUS_CHAR_LIMIT) return { preview: text, truncated: false }
@@ -58,7 +63,7 @@ export function BillWorkflowTimeline({
       <div className="bill-workflow-scroll">
         <ol className="bill-workflow" aria-label="Bill legislative timeline">
           {stages.map((stage, index) => {
-            const fullStatus = (stage.shortStatus ?? '').trim() || 'Pending'
+            const fullStatus = (stage.shortStatus ?? '').trim() || stageDateLabel(stage)
             const { preview, truncated } = truncateStatus(fullStatus)
             return (
               <li
@@ -70,7 +75,7 @@ export function BillWorkflowTimeline({
                 <span className="bill-workflow-dot" aria-hidden="true" />
                 <div className="bill-workflow-card">
                   <p className="bill-workflow-stage-label">{stageLabel(stage)}</p>
-                  <p className="bill-workflow-stage-date">{stage.date ?? 'Pending'}</p>
+                  <p className="bill-workflow-stage-date">{stageDateLabel(stage)}</p>
                   <div className="bill-workflow-stage-status">
                     <CommitteeLinkedText text={preview} biennium={biennium} committees={committees} />
                     {truncated ? (
@@ -90,7 +95,7 @@ export function BillWorkflowTimeline({
                             <div className="timeline-status-popover-panel" role="dialog" aria-label="Full timeline status text">
                               <div className="timeline-status-popover-box">
                                 <p className="bill-workflow-stage-label">{stageLabel(stage)}</p>
-                                <p className="bill-workflow-stage-date">{stage.date ?? 'Pending'}</p>
+                                <p className="bill-workflow-stage-date">{stageDateLabel(stage)}</p>
                                 <p className="timeline-status-popover-text">
                                   <CommitteeLinkedText text={fullStatus} biennium={biennium} committees={committees} />
                                 </p>

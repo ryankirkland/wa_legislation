@@ -6,132 +6,11 @@ import { BillDetailTabs } from '@/components/BillDetailTabs'
 import { BillWorkflowTimeline } from '@/components/BillWorkflowTimeline'
 import type { CommitteeRef } from '@/components/CommitteeLinkedText'
 import { deriveBillWorkflowTimeline } from '@/lib/bill-timeline'
+import { attributeChambers, sortStatusEvents } from '@/lib/bill-chambers'
 import { TopicTagList } from '@/components/TopicTagList'
 import { BillIdDisplay } from '@/components/BillIdDisplay'
 
 type Props = { params: Promise<{ biennium: string; billNumber: string }> }
-
-type BillStatusEventRow = {
-  status: string | null
-  history_line: string | null
-  status_chamber?: string | null
-}
-
-type BillVariantRow = {
-  bill_id: string | null
-}
-
-function inferOriginChamberFromVariants(variants: BillVariantRow[]): 'House' | 'Senate' {
-  const base = variants
-    .map((v) => (v.bill_id ?? '').trim().toUpperCase())
-    .filter(Boolean)
-    .sort((a, b) => a.length - b.length || a.localeCompare(b))[0] ?? ''
-  if (base.includes('SB')) return 'Senate'
-  return 'House'
-}
-
-function inferChamberFromStatusEvent(event: BillStatusEventRow): 'House' | 'Senate' | 'Unknown' {
-  if (event.status_chamber === 'House' || event.status_chamber === 'Senate') return event.status_chamber
-  const status = (event.status ?? '').trim()
-  const history = (event.history_line ?? '').trim()
-  const hay = `${status} ${history}`.toLowerCase()
-
-  if (hay.includes('speaker signed')) return 'House'
-  if (hay.includes('president signed')) return 'Senate'
-  if (hay.includes('house')) return 'House'
-  if (hay.includes('senate')) return 'Senate'
-
-  // WA status codes frequently prefix with H/S (e.g., "H2nd Reading", "H Rules", "S Rules X")
-  if (/^H/i.test(status)) return 'House'
-  if (/^S/i.test(status)) return 'Senate'
-
-  return 'Unknown'
-}
-
-function isPassageHistory(historyLine: string | null | undefined): boolean {
-  const h = (historyLine ?? '').toLowerCase()
-  return h.includes('third reading, passed') || h.includes('passed final passage')
-}
-
-function isReferralHistory(historyLine: string | null | undefined): boolean {
-  const h = (historyLine ?? '').toLowerCase()
-  return h.includes('first reading') && h.includes('referred to')
-}
-
-function isPostLegislativeEvent(historyLine: string | null | undefined): boolean {
-  const h = (historyLine ?? '').toLowerCase()
-  return (
-    h.includes('delivered to governor') ||
-    h.includes('governor signed') ||
-    h.includes('governor vetoed') ||
-    h.includes('partial veto') ||
-    h.includes('chapter ') ||
-    h.includes('effective date')
-  )
-}
-
-function isLegislativeStageEvent(historyLine: string | null | undefined): boolean {
-  const h = (historyLine ?? '').toLowerCase()
-  return (
-    isReferralHistory(h) ||
-    h.includes('executive action taken by committee') ||
-    h.includes('majority;') ||
-    h.includes('minority;') ||
-    h.includes('rules') ||
-    h.includes('reading') ||
-    h.includes('committee amendment') ||
-    h.includes('floor amendment') ||
-    h.includes('concurred in') ||
-    h.includes('speaker signed') ||
-    h.includes('president signed') ||
-    h.includes('passed final passage')
-  )
-}
-
-function inferStatusHistoryChambers(
-  events: BillStatusEventRow[],
-  variants: BillVariantRow[],
-): Array<'House' | 'Senate' | 'Unknown'> {
-  const origin = inferOriginChamberFromVariants(variants)
-  const opposite = origin === 'House' ? 'Senate' : 'House'
-  let currentChamber: 'House' | 'Senate' = origin
-  let originPassedSeen = false
-  let oppositeStarted = false
-
-  return events.map((event) => {
-    const explicit = inferChamberFromStatusEvent(event)
-    const history = (event.history_line ?? '').trim()
-    let chamber: 'House' | 'Senate' | 'Unknown' = 'Unknown'
-
-    const isCrossoverReferral =
-      explicit === 'Unknown' &&
-      !oppositeStarted &&
-      originPassedSeen &&
-      isReferralHistory(history)
-
-    if (explicit !== 'Unknown') {
-      chamber = explicit
-      if (!isPostLegislativeEvent(history)) {
-        currentChamber = explicit
-      }
-      if (explicit === opposite && isReferralHistory(history)) {
-        oppositeStarted = true
-      }
-    } else if (isCrossoverReferral) {
-      chamber = opposite
-      currentChamber = opposite
-      oppositeStarted = true
-    } else if (!isPostLegislativeEvent(history) && isLegislativeStageEvent(history)) {
-      chamber = currentChamber
-    }
-
-    if (isPassageHistory(history) && chamber === origin) {
-      originPassedSeen = true
-    }
-
-    return chamber
-  })
-}
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const resolved = await params
@@ -172,7 +51,10 @@ export default async function BillDetailPage({ params }: Props) {
     data.variants.map((v) => v.legal_title?.trim()).find((v): v is string => !!v) ?? null
   const subheading = legalTitle
   const workflowStages = deriveBillWorkflowTimeline(data)
-  const inferredStatusChambers = inferStatusHistoryChambers(data.status_events, data.variants)
+  // Attribute chambers over the same canonical ordering the table renders, using
+  // the shared module so the table and the workflow timeline can never diverge.
+  const orderedStatusEvents = sortStatusEvents(data.status_events)
+  const inferredStatusChambers = attributeChambers(orderedStatusEvents, data.variants)
   const versionLabels = Array.from(new Set(
     data.documents
       .filter((d) => {
@@ -182,7 +64,7 @@ export default async function BillDetailPage({ params }: Props) {
       .map((d) => d.name)
       .filter((x): x is string => !!x),
   ))
-  const statusHistory = data.status_events.map((e, i) => ({
+  const statusHistory = orderedStatusEvents.map((e, i) => ({
     bill_id: e.bill_id,
     action_date: e.action_date,
     chamber: inferredStatusChambers[i],
