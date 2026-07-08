@@ -1118,7 +1118,20 @@ def ingest_documents_by_class(conn, *, biennia: set[str]) -> tuple[int, int, int
     return inserted, dropped, calls
 
 
+def _biennium_window(biennium: str) -> tuple[str, str]:
+    """Valid activity window for a biennium: Dec 1 of the preceding year
+    (prefiling) through Dec 31 of the second year."""
+    start_year = int(biennium[:4])
+    return (f"{start_year - 1}-12-01", f"{start_year + 1}-12-31")
+
+
 def ingest_recap_categories(conn, *, biennia: set[str], begin_date: str, end_date: str) -> int:
+    # NOTE: begin_date/end_date (the run's status range) are deliberately NOT
+    # used here. The recap endpoint queries by bill NUMBER, and WA reuses bill
+    # numbers across biennia — passing a range from another biennium makes the
+    # API return that other biennium's events, which then get stored under the
+    # wrong biennium (this contaminated 46% of 2025-26 categories during the
+    # 2023-24 backfill). Each bill is fetched with its own biennium's window.
     rows = []
     bills = conn.execute(
         """
@@ -1140,11 +1153,12 @@ def ingest_recap_categories(conn, *, biennia: set[str], begin_date: str, end_dat
         if bill_number is None:
             continue
         try:
+            window_begin, window_end = _biennium_window(biennium)
             root = get_legislation_historical_recap_categories_root(
                 biennium,
                 str(int(bill_number)),
-                begin_date,
-                end_date,
+                window_begin,
+                window_end,
             )
             parsed = parse_recap_categories(
                 root,

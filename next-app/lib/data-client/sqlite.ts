@@ -638,8 +638,15 @@ export const sqliteDataClient: DataClient = {
           INSTR(SUBSTR(e.history_line, INSTR(e.history_line, 'nays, ')), ';') - 1
         )), '') AS INTEGER) AS nays
       FROM bills b
-      LEFT JOIN bill_categories bc
-        ON bc.biennium = b.biennium AND bc.bill_id = b.bill_id AND bc.category = '1st Reading'
+      LEFT JOIN (
+        -- One row per appointment: the first referral. Guards against
+        -- duplicate 1st-Reading category rows multiplying results.
+        SELECT biennium, bill_id, history_text,
+               ROW_NUMBER() OVER (PARTITION BY biennium, bill_id ORDER BY action_date) AS rn
+        FROM bill_categories
+        WHERE category = '1st Reading'
+      ) bc
+        ON bc.biennium = b.biennium AND bc.bill_id = b.bill_id AND bc.rn = 1
       LEFT JOIN bill_status_current e
         ON e.biennium = b.biennium AND e.bill_id = b.bill_id
       WHERE ${where.join(' AND ')}
