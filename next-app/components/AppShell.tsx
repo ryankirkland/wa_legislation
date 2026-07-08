@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import type { ReactNode } from 'react'
 import { useAuth } from './AuthProvider'
+import { AskAI } from './AskAI'
 
 // ── Inline SVG icons ───────────────────────────────────────────────────────────
 
@@ -169,6 +170,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <main className="content content-with-sidebar">{children}</main>
         </>
       )}
+      <AskAI />
     </div>
   )
 }

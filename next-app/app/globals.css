@@ -2256,3 +2256,93 @@ a.topic-tag:hover {
 .appt-date      { font-size: 13px; white-space: nowrap; }
 .appt-yea       { color: var(--evergreen); font-weight: 600; font-size: 13px; }
 .appt-vote      { white-space: nowrap; }
+
+/* ── Ask AI floating chat ─────────────────────────────── */
+.askai-launcher {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 300;
+  background: var(--evergreen);
+  color: #fff;
+  border: none;
+  padding: 12px 18px;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(5, 71, 42, 0.3);
+}
+.askai-launcher:hover { background: var(--evergreen-soft); }
+
+.askai-panel {
+  position: fixed;
+  right: 20px;
+  bottom: 72px;
+  z-index: 300;
+  width: min(380px, calc(100vw - 40px));
+  height: min(520px, calc(100vh - 120px));
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid rgba(15, 23, 32, 0.15);
+  box-shadow: 0 8px 32px rgba(15, 23, 32, 0.18);
+}
+.askai-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--evergreen);
+  color: #fff;
+  padding: 10px 14px;
+  font-weight: 700;
+  font-size: 14px;
+}
+.askai-close {
+  background: none;
+  border: none;
+  color: #fff;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.askai-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.askai-hint, .askai-error { font-size: 13px; color: var(--muted); margin: 0; }
+.askai-error { color: #b83280; }
+.askai-msg {
+  max-width: 88%;
+  padding: 8px 12px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.askai-msg-user {
+  align-self: flex-end;
+  background: var(--evergreen-faint);
+  color: var(--ink);
+}
+.askai-msg-assistant {
+  align-self: flex-start;
+  background: rgba(15, 23, 32, 0.05);
+  color: var(--ink);
+}
+.askai-inputrow {
+  display: flex;
+  gap: 6px;
+  padding: 10px 12px 4px;
+  border-top: 1px solid rgba(15, 23, 32, 0.1);
+}
+.askai-inputrow input { flex: 1; font-size: 13.5px; }
+.askai-disclaimer {
+  font-size: 10.5px;
+  color: var(--muted);
+  margin: 4px 12px 10px;
+}
