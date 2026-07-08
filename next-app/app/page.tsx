@@ -3,6 +3,7 @@ import { getDataClient } from '@/lib/data-client'
 import { SponsorLinks } from '@/components/SponsorLinks'
 import { BillIdDisplay } from '@/components/BillIdDisplay'
 import { LegTermTooltip } from '@/components/LegTermTooltip'
+import { FindMyLegislators } from '@/components/FindMyLegislators'
 
 export const revalidate = 300
 
@@ -137,6 +138,11 @@ export default function HomePage() {
             {lastIngest ? `Data last updated: ${lastIngest}` : null}
           </p>
         ) : null}
+      </section>
+
+      {/* ── Find Your Legislators ───────────────────────────── */}
+      <section style={{ marginTop: 16 }}>
+        <FindMyLegislators />
       </section>
 
       {/* ── Activity Strips ─────────────────────────────────── */}
