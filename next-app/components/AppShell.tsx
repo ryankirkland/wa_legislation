@@ -83,6 +83,15 @@ function IconFollowing() {
   )
 }
 
+function IconBell() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 2a4 4 0 0 0-4 4v3l-1.5 2.5h11L12 9V6a4 4 0 0 0-4-4z"/>
+      <path d="M6.5 13.5a1.5 1.5 0 0 0 3 0"/>
+    </svg>
+  )
+}
+
 function IconAppointments() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -139,6 +148,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <NavItem href="/feeds/governor" label="Governor Feed" icon={<IconGovernor />} />
               <NavItem href="/feeds/introduced" label="Introduced Feed" icon={<IconFeed />} />
               <NavItem href="/following" label="Following" icon={<IconFollowing />} />
+              <NavItem href="/notifications" label="Notifications" icon={<IconBell />} />
             </nav>
             <div className="sidebar-footer">
               <div className="auth-box auth-box-sidebar">
