@@ -1253,6 +1253,9 @@ def run_data_quality_checks(conn, *, biennia: set[str]) -> dict:
     soft_warnings = []
 
     for biennium in sorted(biennia):
+        # Initiatives to the legislature (HI/SI, e.g. "SI IL26-638") follow the
+        # citizen-initiative process, not chamber readings, so they legitimately
+        # have no status events and are exempt from this hard check.
         bills_missing_status = conn.execute(
             """
             SELECT COUNT(*) AS n
@@ -1262,6 +1265,8 @@ def run_data_quality_checks(conn, *, biennia: set[str]) -> dict:
               LEFT JOIN bill_status_events e
                 ON e.biennium = b.biennium AND e.bill_id = b.bill_id
               WHERE b.biennium = ?
+                AND b.bill_id NOT LIKE 'HI %'
+                AND b.bill_id NOT LIKE 'SI %'
               GROUP BY b.bill_number
               HAVING COUNT(e.event_key) = 0
             )
