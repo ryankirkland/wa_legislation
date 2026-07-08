@@ -28,12 +28,16 @@ def fetch_html_text(url: str, timeout: int = 25) -> str | None:
         return None
     resp = requests.get(url, timeout=timeout)
     resp.raise_for_status()
-    soup = BeautifulSoup(resp.text, 'html.parser')
+    # Pass raw bytes so BeautifulSoup sniffs the real encoding (BOM / <meta charset>).
+    # resp.text defaults to ISO-8859-1 when the server omits a charset header,
+    # which mangled UTF-8 bill text into mojibake (e.g. "Â" for NBSP).
+    soup = BeautifulSoup(resp.content, 'html.parser')
 
     for tag in soup(['script', 'style', 'noscript']):
         tag.decompose()
 
     text = soup.get_text('\n', strip=True)
+    text = text.replace('﻿', '').replace('\xa0', ' ')
     text = _normalize_text(text)
     return text or None
 
