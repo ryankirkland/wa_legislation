@@ -1643,6 +1643,17 @@ def ingest_since(db_path: str, since_date: str, status_begin: str, status_end: s
             # Search degrades gracefully without the index; don't fail the run.
             print(f"WARNING: FTS index rebuild failed: {exc}")
 
+        try:
+            from api.notifications import generate_notifications
+            notif_stats = generate_notifications(conn)
+            print(
+                f"Follow notifications created: {notif_stats['created']}"
+                + (" (watermark baselined)" if notif_stats["baseline"] else "")
+            )
+        except Exception as exc:
+            # Notifications are best-effort; don't fail the run.
+            print(f"WARNING: notification generation failed: {exc}")
+
         db.finish_ingest_run(conn, run_id, status="success")
         conn.commit()
     except Exception as exc:

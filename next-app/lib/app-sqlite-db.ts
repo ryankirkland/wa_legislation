@@ -45,6 +45,25 @@ export function initAppTables(): void {
       PRIMARY KEY (user_id, entity_type, entity_key),
       FOREIGN KEY (user_id) REFERENCES app_users(user_id)
     );
+
+    CREATE TABLE IF NOT EXISTS user_notifications (
+      notification_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_key TEXT NOT NULL,
+      biennium TEXT,
+      bill_number INTEGER,
+      event_summary TEXT NOT NULL,
+      action_date TEXT,
+      created_at TEXT NOT NULL,
+      read_at TEXT,
+      sent_at TEXT,
+      UNIQUE (user_id, entity_type, entity_key, event_summary, action_date),
+      FOREIGN KEY (user_id) REFERENCES app_users(user_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_user_notifications_user
+      ON user_notifications(user_id, created_at DESC);
   `)
   initialized = true
 }
