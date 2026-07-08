@@ -46,3 +46,6 @@ wa_leg.sqlite-*
 # Keep the sample DB if you want it in source control
 !wa_leg_sample.sqlite
 
+
+# Backfill logs
+backfill_*.log
