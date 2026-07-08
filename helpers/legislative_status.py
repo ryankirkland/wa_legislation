@@ -1,5 +1,6 @@
 import hashlib
 import requests
+from helpers.raw_store import raw_get
 from lxml import etree
 from datetime import datetime
 
@@ -28,7 +29,7 @@ def get_status_changes_by_bill_id_root(
         "beginDate": begin_date,
         "endDate": end_date,
     }
-    r = requests.get(url, params=params, timeout=timeout)
+    r = raw_get(url, params=params, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 

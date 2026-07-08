@@ -1,4 +1,5 @@
 import requests
+from helpers.raw_store import raw_get
 from lxml import etree
 from datetime import datetime
 
@@ -11,7 +12,7 @@ def get_current_status_root(biennium: str, bill_number: str, timeout: int = 30) 
     """
     url = f"{BASE}/GetCurrentStatus"
     params = {"biennium": biennium, "billNumber": str(bill_number)}
-    r = requests.get(url, params=params, timeout=timeout)
+    r = raw_get(url, params=params, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 

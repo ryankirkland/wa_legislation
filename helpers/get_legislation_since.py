@@ -1,4 +1,5 @@
 import requests
+from helpers.raw_store import raw_get
 from lxml import etree
 
 BASE = "https://wslwebservices.leg.wa.gov/legislationservice.asmx"
@@ -19,7 +20,7 @@ def get_legislation_introduced_since_root(since_date: str, *, timeout: int = 60)
     url = f"{BASE}/GetLegislationIntroducedSince"
     params = {"sinceDate": since_date}
 
-    r = requests.get(url, params=params, timeout=timeout)
+    r = raw_get(url, params=params, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 

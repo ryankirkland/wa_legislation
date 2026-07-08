@@ -65,7 +65,8 @@ def _datetime(s):
 
 # ---------- endpoint clients ----------
 def _get_xml(url, params, timeout=60):
-    r = requests.get(url, params=params, timeout=timeout)
+    from helpers.raw_store import raw_get
+    r = raw_get(url, params=params, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 

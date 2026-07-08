@@ -21,6 +21,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import requests
+from helpers.raw_store import raw_get
 from lxml import etree
 
 BASE = "https://wslwebservices.leg.wa.gov/legislationservice.asmx"
@@ -40,7 +41,7 @@ def get_legislation_root(biennium: str, bill_number: str, *, timeout: int = 30) 
     """
     url = f"{BASE}/GetLegislation"
     params = {"biennium": biennium, "billNumber": bill_number}
-    r = requests.get(url, params=params, timeout=timeout)
+    r = raw_get(url, params=params, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 

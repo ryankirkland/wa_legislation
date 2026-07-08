@@ -1,4 +1,5 @@
 import requests
+from helpers.raw_store import raw_get
 from lxml import etree
 
 BASE = "https://wslwebservices.leg.wa.gov/legislationservice.asmx"
@@ -16,7 +17,7 @@ def get_recap_categories_root(
         GET /GetLegislationHistoricalRecapCategoriesByLegislationNumber
     """
     url = f"{BASE}/GetLegislationHistoricalRecapCategoriesByLegislationNumber"
-    r = requests.get(
+    r = raw_get(
         url,
         params={
             "biennium": biennium,
