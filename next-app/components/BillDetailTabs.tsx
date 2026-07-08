@@ -60,6 +60,7 @@ type Props = {
       member_id: number | null
       name: string | null
       vote: string | null
+      party: string | null
     }>
   }>
   amendmentsMeta: Array<{
@@ -70,6 +71,25 @@ type Props = {
     htm_url: string | null
     pdf_url: string | null
   }>
+}
+
+/** "D 30 · R 19" party split for one vote value in a session, or '' if no
+ *  party data is available. */
+function partySplit(
+  votes: Array<{ vote: string | null; party: string | null }>,
+  kind: 'yea' | 'nay',
+): string {
+  const counts: Record<string, number> = {}
+  for (const v of votes) {
+    if (String(v.vote ?? '').toLowerCase() !== kind) continue
+    const p = (v.party ?? '').trim()
+    if (!p) return '' // party unknown for some member — don't show a partial split
+    counts[p] = (counts[p] ?? 0) + 1
+  }
+  const parts = Object.entries(counts)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([p, n]) => `${p} ${n}`)
+  return parts.length ? ` (${parts.join(' · ')})` : ''
 }
 
 const TABS: Array<{ key: TabKey; label: string }> = [
@@ -295,12 +315,12 @@ export function BillDetailTabs(props: Props) {
                         {session.vote_date ?? 'Unknown date'} | {session.agency ?? 'Unknown chamber'} | {renderMotionCell(session.motion, session.sequence_number)}
                       </span>
                       <span className="bill-vote-session-meta">
-                        Yea {session.yea} · Nay {session.nay} · Total {session.total}
+                        Yea {session.yea}{partySplit(session.votes, 'yea')} · Nay {session.nay}{partySplit(session.votes, 'nay')} · Total {session.total}
                       </span>
                     </summary>
                     <div className="table-wrap">
                       <table>
-                        <thead><tr><th>Member</th><th>Vote</th></tr></thead>
+                        <thead><tr><th>Member</th><th>Party</th><th>Vote</th></tr></thead>
                         <tbody>
                           {session.votes.map((v, i) => (
                             <tr key={`${session.roll_call_key}-${v.member_id ?? v.name ?? 'member'}-${i}`}>
@@ -311,10 +331,11 @@ export function BillDetailTabs(props: Props) {
                                   v.name ?? 'Unknown member'
                                 )}
                               </td>
+                              <td>{v.party ?? ''}</td>
                               <td>{v.vote ?? 'Unknown'}</td>
                             </tr>
                           ))}
-                          {!session.votes.length ? <tr><td colSpan={2}>No member vote rows found.</td></tr> : null}
+                          {!session.votes.length ? <tr><td colSpan={3}>No member vote rows found.</td></tr> : null}
                         </tbody>
                       </table>
                     </div>

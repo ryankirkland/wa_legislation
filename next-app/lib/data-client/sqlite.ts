@@ -161,6 +161,66 @@ function findAmendmentMatchForMotion(
   return match?.row ?? null
 }
 
+/** Shared WHERE builder for billList and billListTotal so the visible rows and
+ *  the reported total can never disagree. */
+function buildBillListFilters(args: {
+  biennium: string
+  search?: string | null
+  onlyActive?: boolean
+  committee?: string | null
+  governorStage?: string | null
+  topics?: string[] | null
+}): { where: string[]; params: Record<string, unknown> } {
+  const { biennium, search, onlyActive, committee, governorStage, topics } = args
+  const where: string[] = ['b.biennium = @biennium', "b.bill_id NOT LIKE 'SGA%'"]
+  const params: Record<string, unknown> = { biennium }
+
+  if (onlyActive) where.push('b.active = 1')
+  if (search?.trim()) {
+    where.push("(b.bill_id LIKE @q OR b.short_description LIKE @q OR b.long_description LIKE @q)")
+    params.q = `%${search.trim()}%`
+  }
+  if (committee) {
+    where.push(`
+      EXISTS (
+        SELECT 1
+        FROM bills bf
+        JOIN sponsors s ON s.biennium = bf.biennium AND s.bill_id = bf.bill_id
+        WHERE bf.biennium = b.biennium
+          AND bf.bill_number = b.bill_number
+          AND s.sponsor_entity_type = 'committee'
+          AND s.sponsor_name = @committee_name
+      )
+    `)
+    params.committee_name = committee
+  }
+  if (governorStage) {
+    where.push(`
+      CASE
+        WHEN go.vetoed       = 1 THEN 'Governor Vetoed'
+        WHEN go.partial_veto = 1 THEN 'Governor Partial Veto'
+        WHEN go.signed       = 1 THEN 'Governor Signed'
+        ELSE 'Has not reached governor'
+      END = @governor_stage
+    `)
+    params.governor_stage = governorStage
+  }
+  if (topics && topics.length > 0 && tableExists('v_bill_topics')) {
+    const topicPlaceholders = topics.map((_, i) => `@topic_${i}`).join(', ')
+    where.push(`
+      EXISTS (
+        SELECT 1 FROM v_bill_topics vbt
+        WHERE vbt.biennium = b.biennium
+          AND vbt.bill_number = b.bill_number
+          AND vbt.topic IN (${topicPlaceholders})
+      )
+    `)
+    topics.forEach((t, i) => { params[`topic_${i}`] = t })
+  }
+
+  return { where, params }
+}
+
 function sponsorItemsForBills(
   biennium: string,
   billIds: string[],
@@ -270,17 +330,53 @@ export const sqliteDataClient: DataClient = {
 
   search({ biennium, q, limit }) {
     const term = `%${q}%`
+    const cleaned = q.trim()
+    // Word-boundary patterns so "rent" doesn't match "parental" or "apprentice".
+    // SQLite LIKE has no regex, so we enumerate the boundary characters that
+    // actually precede words in WA bill descriptions.
+    const boundary = {
+      pfx: `${cleaned}%`,
+      sp: `% ${cleaned}%`,
+      slash: `%/${cleaned}%`,
+      dash: `%-${cleaned}%`,
+      paren: `%(${cleaned}%`,
+      quote: `%"${cleaned}%`,
+    }
+    const descMatch = (col: string) =>
+      `(${col} LIKE @pfx OR ${col} LIKE @sp OR ${col} LIKE @slash OR ${col} LIKE @dash OR ${col} LIKE @paren OR ${col} LIKE @quote)`
+    // One row per bill family (canonical = shortest bill_id), matching if ANY
+    // variant matches — mirrors how the bills list treats a "bill".
     const bills = all<SearchResults['bills'][number]>(
       `
-      SELECT bill_number, bill_id, short_description
-      FROM bills
-      WHERE biennium = @biennium
-        AND bill_id NOT LIKE 'SGA%'
-        AND (bill_id LIKE @q OR short_description LIKE @q OR long_description LIKE @q)
+      WITH matched_families AS (
+        SELECT DISTINCT b.bill_number
+        FROM bills b
+        WHERE b.biennium = @biennium
+          AND b.bill_id NOT LIKE 'SGA%'
+          AND (
+            b.bill_id LIKE @q
+            OR ${descMatch('b.short_description')}
+            OR ${descMatch('b.long_description')}
+          )
+      ),
+      canonical AS (
+        SELECT
+          b.bill_number,
+          b.bill_id,
+          b.short_description,
+          COUNT(*) OVER (PARTITION BY b.bill_number) AS variants,
+          ROW_NUMBER() OVER (PARTITION BY b.bill_number ORDER BY LENGTH(b.bill_id), b.bill_id) AS rn
+        FROM bills b
+        JOIN matched_families mf ON mf.bill_number = b.bill_number
+        WHERE b.biennium = @biennium
+      )
+      SELECT bill_number, bill_id, short_description, variants
+      FROM canonical
+      WHERE rn = 1
       ORDER BY bill_number
       LIMIT @limit
       `,
-      { biennium, q: term, limit },
+      { biennium, q: term, limit, ...boundary },
     )
     const legislators = all<SearchResults['legislators'][number]>(
       `
@@ -518,53 +614,9 @@ export const sqliteDataClient: DataClient = {
   },
 
   billList({ biennium, search, onlyActive = false, committee, governorStage, topics, limit, offset }) {
-    const where: string[] = ['b.biennium = @biennium', "b.bill_id NOT LIKE 'SGA%'"]
-    const params: Record<string, unknown> = { biennium, limit, offset }
-
-    if (onlyActive) where.push('b.active = 1')
-    if (search?.trim()) {
-      where.push("(b.bill_id LIKE @q OR b.short_description LIKE @q OR b.long_description LIKE @q)")
-      params.q = `%${search.trim()}%`
-    }
-    if (committee) {
-      where.push(`
-        EXISTS (
-          SELECT 1
-          FROM bills bf
-          JOIN sponsors s ON s.biennium = bf.biennium AND s.bill_id = bf.bill_id
-          WHERE bf.biennium = b.biennium
-            AND bf.bill_number = b.bill_number
-            AND s.sponsor_entity_type = 'committee'
-            AND s.sponsor_name = @committee_name
-        )
-      `)
-      params.committee_name = committee
-    }
-    if (governorStage) {
-      // Matches against the CASE expression column alias in the ranked CTE
-      where.push(`
-        CASE
-          WHEN go.vetoed       = 1 THEN 'Governor Vetoed'
-          WHEN go.partial_veto = 1 THEN 'Governor Partial Veto'
-          WHEN go.signed       = 1 THEN 'Governor Signed'
-          ELSE 'Has not reached governor'
-        END = @governor_stage
-      `)
-      params.governor_stage = governorStage
-    }
-    if (topics && topics.length > 0 && tableExists('v_bill_topics')) {
-      // Build IN clause with positional params for each topic
-      const topicPlaceholders = topics.map((_, i) => `@topic_${i}`).join(', ')
-      where.push(`
-        EXISTS (
-          SELECT 1 FROM v_bill_topics vbt
-          WHERE vbt.biennium = b.biennium
-            AND vbt.bill_number = b.bill_number
-            AND vbt.topic IN (${topicPlaceholders})
-        )
-      `)
-      topics.forEach((t, i) => { params[`topic_${i}`] = t })
-    }
+    const { where, params } = buildBillListFilters({ biennium, search, onlyActive, committee, governorStage, topics })
+    params.limit = limit
+    params.offset = offset
 
     return all<BillFeedItem>(
       `
@@ -616,6 +668,30 @@ export const sqliteDataClient: DataClient = {
       `,
       params,
     )
+  },
+
+  billListTotal({ biennium, search, onlyActive = false, committee, governorStage, topics }) {
+    const { where, params } = buildBillListFilters({ biennium, search, onlyActive, committee, governorStage, topics })
+    const row = one<{ total: number }>(
+      `
+      WITH gov_outcomes AS (
+        SELECT bv.biennium, bv.bill_number,
+          MAX(CASE WHEN o.outcome_type = 'governor_vetoed'       THEN 1 ELSE 0 END) AS vetoed,
+          MAX(CASE WHEN o.outcome_type = 'governor_partial_veto' THEN 1 ELSE 0 END) AS partial_veto,
+          MAX(CASE WHEN o.outcome_type = 'governor_signed'       THEN 1 ELSE 0 END) AS signed
+        FROM bills bv
+        JOIN bill_outcomes o ON o.biennium = bv.biennium AND o.bill_id = bv.bill_id
+        WHERE bv.biennium = @biennium
+        GROUP BY bv.biennium, bv.bill_number
+      )
+      SELECT COUNT(DISTINCT b.bill_number) AS total
+      FROM bills b
+      LEFT JOIN gov_outcomes go ON go.biennium = b.biennium AND go.bill_number = b.bill_number
+      WHERE ${where.join(' AND ')}
+      `,
+      params,
+    )
+    return row?.total ?? 0
   },
 
   billDetailCore({ biennium, billNumber, includeTextAssets = false }) {
@@ -724,7 +800,8 @@ export const sqliteDataClient: DataClient = {
           v.roll_call_key,
           v.member_id,
           COALESCE(l.long_name, v.name) AS name,
-          v.vote
+          v.vote,
+          l.party
         FROM votes v
         LEFT JOIN legislators l
           ON l.legislator_id = v.member_id
@@ -747,6 +824,7 @@ export const sqliteDataClient: DataClient = {
           member_id: row.member_id ?? null,
           name: row.name ?? null,
           vote: row.vote ?? null,
+          party: row.party ?? null,
         })
       }
       voteSessions = voteSessions.map((session) => {
@@ -954,17 +1032,37 @@ export const sqliteDataClient: DataClient = {
     } satisfies BillDetail
   },
 
-  legislators({ biennium, limit, offset, search }) {
+  legislators({ biennium, limit, offset, search, chamber, party, district }) {
     const where: string[] = ['l.biennium = @biennium']
     const params: Record<string, unknown> = { biennium, limit, offset }
     if (search?.trim()) {
       where.push('(l.name LIKE @q OR l.long_name LIKE @q)')
       params.q = `%${search.trim()}%`
     }
+    if (chamber?.trim()) {
+      where.push('l.agency = @chamber')
+      params.chamber = chamber.trim()
+    }
+    if (party?.trim()) {
+      where.push('l.party = @party')
+      params.party = party.trim()
+    }
+    if (district?.trim()) {
+      where.push('l.district = @district')
+      params.district = district.trim()
+    }
     return all<LegislatorListItem>(
       `
       WITH sponsor_counts AS (
-        SELECT s.sponsor_id AS legislator_id, COUNT(DISTINCT s.bill_id) AS sponsored_bills
+        SELECT
+          s.sponsor_id AS legislator_id,
+          COUNT(DISTINCT s.bill_id) AS sponsored_bills,
+          COUNT(DISTINCT CASE
+            WHEN s.is_primary = 1 OR LOWER(COALESCE(s.sponsor_type, '')) = 'primary' THEN s.bill_id
+          END) AS prime_sponsored,
+          COUNT(DISTINCT CASE
+            WHEN NOT (s.is_primary = 1 OR LOWER(COALESCE(s.sponsor_type, '')) = 'primary') THEN s.bill_id
+          END) AS co_sponsored
         FROM sponsors s
         WHERE s.biennium = @biennium
           AND s.sponsor_entity_type = 'legislator'
@@ -990,6 +1088,8 @@ export const sqliteDataClient: DataClient = {
         l.party,
         l.district,
         COALESCE(sc.sponsored_bills, 0) AS sponsored_bills,
+        COALESCE(sc.prime_sponsored, 0) AS prime_sponsored,
+        COALESCE(sc.co_sponsored, 0) AS co_sponsored,
         COALESCE(vc.total_votes, 0) AS total_votes,
         COALESCE(cc.committees, 0) AS committees
       FROM legislators l
@@ -997,7 +1097,7 @@ export const sqliteDataClient: DataClient = {
       LEFT JOIN vote_counts vc ON vc.legislator_id = l.legislator_id
       LEFT JOIN committee_counts cc ON cc.legislator_id = l.legislator_id
       WHERE ${where.join(' AND ')}
-      ORDER BY sponsored_bills DESC, total_votes DESC, l.long_name
+      ORDER BY prime_sponsored DESC, sponsored_bills DESC, total_votes DESC, l.long_name
       LIMIT @limit OFFSET @offset
       `,
       params,
@@ -1016,7 +1116,9 @@ export const sqliteDataClient: DataClient = {
           l.agency,
           l.party,
           l.district,
-          l.legislator_photo_link
+          l.legislator_photo_link,
+          l.phone,
+          l.email
         FROM legislators l
         WHERE l.legislator_id = @legislator_id
         ORDER BY l.biennium DESC
@@ -1031,6 +1133,8 @@ export const sqliteDataClient: DataClient = {
         lp.party,
         lp.district,
         lp.legislator_photo_link,
+        lp.phone,
+        lp.email,
         COALESCE((
           SELECT COUNT(DISTINCT s.bill_id)
           FROM sponsors s
@@ -1355,11 +1459,62 @@ export const sqliteDataClient: DataClient = {
       { committee_id: committeeId, biennium: profile.biennium },
     )
 
+    // Attach the bills on each meeting's agenda so "is my bill being heard?"
+    // is answerable from the committee page.
+    const meetingBills = new Map<number, Array<{ bill_id: string | null; bill_number: number | null; hearing_type: string | null; short_description: string | null }>>()
+    if (meetings.length) {
+      const agendaPlaceholders = meetings.map((_, i) => `@agenda_${i}`).join(', ')
+      const itemParams: Record<string, unknown> = { biennium: profile.biennium }
+      meetings.forEach((m, i) => { itemParams[`agenda_${i}`] = m.agenda_id })
+      const itemRows = all<any>(
+        `
+        SELECT DISTINCT cmi.agenda_id, cmi.bill_id, cmi.bill_number, cmi.hearing_type, b.short_description
+        FROM committee_meeting_items cmi
+        LEFT JOIN bills b
+          ON b.biennium = cmi.biennium AND b.bill_id = cmi.bill_id
+        WHERE cmi.biennium = @biennium
+          AND cmi.agenda_id IN (${agendaPlaceholders})
+          AND cmi.bill_number IS NOT NULL
+        ORDER BY cmi.agenda_id, cmi.bill_number
+        `,
+        itemParams,
+      )
+      for (const row of itemRows) {
+        const list = meetingBills.get(row.agenda_id) ?? []
+        list.push({
+          bill_id: row.bill_id ?? null,
+          bill_number: row.bill_number ?? null,
+          hearing_type: row.hearing_type ?? null,
+          short_description: row.short_description ?? null,
+        })
+        meetingBills.set(row.agenda_id, list)
+      }
+    }
+    const meetingsWithBills = meetings.map((m) => ({
+      ...m,
+      bills: meetingBills.get(m.agenda_id) ?? [],
+    }))
+
     return {
       profile,
       members,
-      meetings,
+      meetings: meetingsWithBills,
       hearing_types: hearingTypes,
     } satisfies CommitteeDetail
+  },
+
+  dataFreshness() {
+    const lastIngest = tableExists('ingest_runs')
+      ? one<{ finished_at: string | null }>(
+          `SELECT MAX(finished_at) AS finished_at FROM ingest_runs WHERE status = 'success'`,
+        )
+      : null
+    const latestAction = one<{ action_date: string | null }>(
+      `SELECT MAX(action_date) AS action_date FROM bill_status_events WHERE action_date <= date('now', '+1 day')`,
+    )
+    return {
+      last_ingest_finished: lastIngest?.finished_at ?? null,
+      latest_action_date: latestAction?.action_date ?? null,
+    }
   },
 }

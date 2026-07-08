@@ -109,6 +109,7 @@ export type BillDetail = {
       member_id: number | null
       name: string | null
       vote: string | null
+      party: string | null
     }>
   }>
   documents: Array<{ bill_id: string; document_class: string | null; name: string | null; htm_url: string | null; pdf_url: string | null }>
@@ -140,6 +141,8 @@ export type LegislatorListItem = {
   party: string | null
   district: string | null
   sponsored_bills: number
+  prime_sponsored: number
+  co_sponsored: number
   total_votes: number
   committees: number
 }
@@ -154,6 +157,8 @@ export type LegislatorDetail = {
     party: string | null
     district: string | null
     legislator_photo_link: string | null
+    phone: string | null
+    email: string | null
     sponsored_bills: number
     sponsor_biennia: number
     total_votes: number
@@ -230,12 +235,18 @@ export type CommitteeDetail = {
     agenda_id: number
     committee_type: string | null
     items: number
+    bills: Array<{
+      bill_id: string | null
+      bill_number: number | null
+      hearing_type: string | null
+      short_description: string | null
+    }>
   }>
   hearing_types: Array<{ hearing_type: string | null; items: number }>
 }
 
 export type SearchResults = {
-  bills: Array<{ bill_number: number; bill_id: string; short_description: string | null }>
+  bills: Array<{ bill_number: number; bill_id: string; short_description: string | null; variants: number }>
   legislators: Array<{ legislator_id: number; long_name: string | null; party: string | null; district: string | null }>
   committees: Array<{ committee_id: number; agency: string | null; name: string | null }>
 }
@@ -260,6 +271,13 @@ export type SessionStats = {
   upcoming_meetings: number
 }
 
+export type DataFreshness = {
+  /** Finish time of the most recent successful ingest run, if recorded. */
+  last_ingest_finished: string | null
+  /** Most recent legislative action date present in the data. */
+  latest_action_date: string | null
+}
+
 export type DataClient = {
   health(): { status: 'ok' }
   listBiennia(): string[]
@@ -281,8 +299,25 @@ export type DataClient = {
     limit: number
     offset: number
   }): BillFeedItem[]
+  billListTotal(args: {
+    biennium: string
+    search?: string | null
+    onlyActive?: boolean
+    committee?: string | null
+    governorStage?: string | null
+    topics?: string[] | null
+  }): number
   billDetailCore(args: { biennium: string; billNumber: number; includeTextAssets?: boolean }): BillDetail | null
-  legislators(args: { biennium: string; limit: number; offset: number; search?: string | null }): LegislatorListItem[]
+  legislators(args: {
+    biennium: string
+    limit: number
+    offset: number
+    search?: string | null
+    chamber?: string | null
+    party?: string | null
+    district?: string | null
+  }): LegislatorListItem[]
+  dataFreshness(): DataFreshness
   legislatorDetail(args: { legislatorId: number }): LegislatorDetail | null
   committees(args: { biennium: string; limit: number; offset: number; search?: string | null }): CommitteeListItem[]
   committeeDetail(args: { committeeId: number }): CommitteeDetail | null

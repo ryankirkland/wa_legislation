@@ -9,7 +9,9 @@ import { TopicTagList } from '@/components/TopicTagList'
 import { BillIdDisplay } from '@/components/BillIdDisplay'
 import { LegTermTooltip } from '@/components/LegTermTooltip'
 
-type BillsResponse = { items: BillFeedItem[] }
+type BillsResponse = { items: BillFeedItem[]; total: number; limit: number; offset: number }
+
+const PAGE_SIZE = 100
 type MetaResponse = { biennia: string[] }
 type FiltersResponse = { committees: string[]; topics: TopicOption[] }
 
@@ -32,6 +34,8 @@ export function BillsClient() {
   const [selectedTopics, setSelectedTopics] = useState<string[]>([])
   const [onlyActive, setOnlyActive] = useState(false)
   const [rows, setRows] = useState<BillFeedItem[]>([])
+  const [total, setTotal] = useState(0)
+  const [offset, setOffset] = useState(0)
   const [committees, setCommittees] = useState<string[]>([])
   const [topicOptions, setTopicOptions] = useState<TopicOption[]>([])
   const [billTopics, setBillTopics] = useState<Record<string, string[]>>({})
@@ -68,12 +72,17 @@ export function BillsClient() {
     return () => { cancelled = true }
   }, [biennium])
 
-  // Fetch bills when any filter changes
+  // Reset to page 1 whenever a filter changes
+  useEffect(() => {
+    setOffset(0)
+  }, [biennium, q, committee, governorStage, selectedTopics, onlyActive])
+
+  // Fetch bills when any filter or page changes
   useEffect(() => {
     if (!biennium) return
     let cancelled = false
     setError('')
-    const params = new URLSearchParams({ biennium, limit: '200' })
+    const params = new URLSearchParams({ biennium, limit: String(PAGE_SIZE), offset: String(offset) })
     const term = q.trim()
     if (term.length >= 2) params.set('q', term)
     if (committee) params.set('committee', committee)
@@ -81,10 +90,14 @@ export function BillsClient() {
     if (onlyActive) params.set('only_active', 'true')
     if (selectedTopics.length > 0) params.set('topics', selectedTopics.join(','))
     fetchJson<BillsResponse>(`/api/bills?${params.toString()}`)
-      .then((res) => { if (!cancelled) setRows(res.items ?? []) })
+      .then((res) => {
+        if (cancelled) return
+        setRows(res.items ?? [])
+        setTotal(res.total ?? (res.items?.length ?? 0))
+      })
       .catch((e) => { if (!cancelled) setError(String(e)) })
     return () => { cancelled = true }
-  }, [biennium, q, committee, governorStage, selectedTopics, onlyActive])
+  }, [biennium, q, committee, governorStage, selectedTopics, onlyActive, offset])
 
   // Fetch topic tags for visible bills (batched, cached)
   useEffect(() => {
@@ -161,7 +174,11 @@ export function BillsClient() {
       />
 
       <div className="card">
-        <h3>Bill results ({rows.length})</h3>
+        <h3>
+          {total > 0
+            ? `Bills ${total <= PAGE_SIZE ? `(${total.toLocaleString('en-US')})` : `— showing ${(offset + 1).toLocaleString('en-US')}–${Math.min(offset + rows.length, total).toLocaleString('en-US')} of ${total.toLocaleString('en-US')}`}`
+            : 'Bills (0)'}
+        </h3>
         <div className="table-wrap">
           <table>
             <thead>
@@ -190,6 +207,27 @@ export function BillsClient() {
             </tbody>
           </table>
         </div>
+        {total > PAGE_SIZE ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 12 }}>
+            <button
+              type="button"
+              disabled={offset === 0}
+              onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+            >
+              ← Previous
+            </button>
+            <span className="muted" style={{ fontSize: 13 }}>
+              Page {Math.floor(offset / PAGE_SIZE) + 1} of {Math.max(1, Math.ceil(total / PAGE_SIZE))}
+            </span>
+            <button
+              type="button"
+              disabled={offset + PAGE_SIZE >= total}
+              onClick={() => setOffset(offset + PAGE_SIZE)}
+            >
+              Next →
+            </button>
+          </div>
+        ) : null}
       </div>
     </>
   )

@@ -6,7 +6,7 @@ import { BillDetailTabs } from '@/components/BillDetailTabs'
 import { BillWorkflowTimeline } from '@/components/BillWorkflowTimeline'
 import type { CommitteeRef } from '@/components/CommitteeLinkedText'
 import { deriveBillWorkflowTimeline } from '@/lib/bill-timeline'
-import { attributeChambers, sortStatusEvents } from '@/lib/bill-chambers'
+import { attributeChambers, extractEnactment, sortStatusEvents } from '@/lib/bill-chambers'
 import { TopicTagList } from '@/components/TopicTagList'
 import { BillIdDisplay } from '@/components/BillIdDisplay'
 
@@ -55,6 +55,7 @@ export default async function BillDetailPage({ params }: Props) {
   // the shared module so the table and the workflow timeline can never diverge.
   const orderedStatusEvents = sortStatusEvents(data.status_events)
   const inferredStatusChambers = attributeChambers(orderedStatusEvents, data.variants)
+  const enactment = extractEnactment(orderedStatusEvents)
   const versionLabels = Array.from(new Set(
     data.documents
       .filter((d) => {
@@ -116,6 +117,14 @@ export default async function BillDetailPage({ params }: Props) {
             {data.biennium} #{data.bill_number}
             {canonicalVariant?.bill_id ? ` | ${canonicalVariant.bill_id}` : ''}
           </p>
+          {enactment.chapter ? (
+            <p style={{ marginBottom: topicTags.length ? 6 : 8, fontWeight: 600 }}>
+              <span style={{ color: 'var(--evergreen, #05472a)' }}>{enactment.chapter}</span>
+              {enactment.effective_dates.length ? (
+                <span> · Effective {enactment.effective_dates.join(', ')}</span>
+              ) : null}
+            </p>
+          ) : null}
           {topicTags.length > 0 && (
             <div style={{ marginBottom: 8 }}>
               <TopicTagList topics={topicTags} biennium={data.biennium} max={topicTags.length} />

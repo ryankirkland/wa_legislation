@@ -128,16 +128,50 @@ export default async function CommitteeDetailPage({ params }: Props) {
 
       <div className="card" style={{ marginTop: 12 }}>
         <h3>Meetings</h3>
-        <div className="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Cancelled</th><th>Agenda</th><th>Items</th></tr></thead><tbody>
-          {data.meetings.map((m) => (
-            <tr key={m.agenda_id}>
-              <td>{m.meeting_date}</td>
-              <td>{m.committee_type}</td>
-              <td>{m.cancelled ? 'Yes' : 'No'}</td>
-              <td>{m.agenda_id}</td>
-              <td>{m.items}</td>
-            </tr>
-          ))}
+        <div className="table-wrap"><table><thead><tr><th>Date</th><th>Time</th><th>Type</th><th>Status</th><th>Bills on Agenda</th></tr></thead><tbody>
+          {data.meetings.map((m) => {
+            const dt = m.meeting_date ? new Date(m.meeting_date) : null
+            const dateStr = dt && !Number.isNaN(dt.getTime())
+              ? dt.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+              : (m.meeting_date ?? 'Unknown')
+            const timeStr = dt && !Number.isNaN(dt.getTime())
+              ? dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+              : ''
+            return (
+              <tr key={m.agenda_id} style={m.cancelled ? { opacity: 0.55 } : undefined}>
+                <td style={{ whiteSpace: 'nowrap' }}>{dateStr}</td>
+                <td style={{ whiteSpace: 'nowrap' }}>{timeStr}</td>
+                <td>{m.committee_type}</td>
+                <td>{m.cancelled ? 'Cancelled' : 'Held'}</td>
+                <td>
+                  {m.bills.length ? (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {m.bills.map((b, i) => (
+                        <Link
+                          key={`${m.agenda_id}-${b.bill_number}-${i}`}
+                          href={`/bills/${data.profile.biennium}/${b.bill_number}`}
+                          title={[b.short_description, b.hearing_type ? `(${b.hearing_type})` : null].filter(Boolean).join(' ')}
+                          style={{
+                            display: 'inline-block',
+                            border: '1px solid rgba(15, 23, 32, 0.12)',
+                            padding: '1px 6px',
+                            fontSize: 12,
+                            textDecoration: 'none',
+                          }}
+                        >
+                          {b.bill_id ?? `#${b.bill_number}`}
+                        </Link>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      {m.items > 0 ? `${m.items} non-bill item${m.items === 1 ? '' : 's'} (work session)` : 'No agenda items'}
+                    </span>
+                  )}
+                </td>
+              </tr>
+            )
+          })}
         </tbody></table></div>
       </div>
     </>

@@ -86,6 +86,20 @@ export default async function LegislatorDetailPage({ params }: Props) {
             </div>
           </div>
 
+          {(data.profile.phone || data.profile.email) ? (
+            <div style={{ marginBottom: 12 }}>
+              <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>Contact</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
+                {data.profile.phone ? (
+                  <a href={`tel:${data.profile.phone.replace(/[^\d+]/g, '')}`}>{data.profile.phone}</a>
+                ) : null}
+                {data.profile.email ? (
+                  <a href={`mailto:${data.profile.email}`}>{data.profile.email}</a>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
           <div style={{ marginBottom: 12 }}>
             <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>Committees</div>
             {data.committees.length ? (

@@ -13,12 +13,22 @@ function fmt(n: number) {
   return n.toLocaleString('en-US')
 }
 
+function fmtDate(iso: string | null): string | null {
+  if (!iso) return null
+  const d = new Date(iso.includes('T') ? iso : `${iso}T00:00:00`)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+}
+
 export default function HomePage() {
   const client = getDataClient()
   const biennia = client.listBiennia()
   const biennium = biennia[0] ?? '2025-26'
   const stats = client.sessionStats(biennium)
   const summary = client.homeSummary({ biennium, limit: 5 })
+  const freshness = client.dataFreshness()
+  const lastIngest = fmtDate(freshness.last_ingest_finished)
+  const latestAction = fmtDate(freshness.latest_action_date)
 
   const govFeed = summary.governor_feed.slice(0, 5)
   const introduced = summary.latest_introduced.slice(0, 5)
@@ -117,6 +127,16 @@ export default function HomePage() {
             </>
           ) : null}
         </div>
+        {(latestAction || lastIngest) ? (
+          <p
+            className="muted"
+            style={{ textAlign: 'center', fontSize: 12, margin: '8px 0 0' }}
+          >
+            {latestAction ? `Latest legislative action: ${latestAction}` : null}
+            {latestAction && lastIngest ? ' · ' : null}
+            {lastIngest ? `Data last updated: ${lastIngest}` : null}
+          </p>
+        ) : null}
       </section>
 
       {/* ── Activity Strips ─────────────────────────────────── */}

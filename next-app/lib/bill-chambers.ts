@@ -120,13 +120,56 @@ export function isLegislativeStageEvent(e: StatusEvent): boolean {
 
 // --- Chamber inference ----------------------------------------------------
 
-/** Origin chamber inferred from the bill id family (SB → Senate, else House). */
-export function inferOriginChamber(variants: Variant[]): Chamber {
-  const base = variants
+/** Canonical base prefixes for WA legislation types (engrossed/substitute
+ *  markers E/2/3/S stripped). */
+const BASE_PREFIXES = new Set([
+  'HB', 'SB',           // bills
+  'HR', 'SR',           // floor resolutions (single chamber, adopted, no governor)
+  'HCR', 'SCR',         // concurrent resolutions (both chambers, no governor)
+  'HJM', 'SJM',         // joint memorials (both chambers, no governor)
+  'HJR', 'SJR',         // joint resolutions / constitutional amendments (to voters)
+  'HI', 'SI',           // initiatives to the legislature
+  'GA',                 // gubernatorial appointments
+])
+
+/** Strip engrossed/substitute markers to the canonical prefix:
+ *  "E2SHB" → "HB", "SSJM" → "SJM", "SCR" → "SCR" (checked before stripping). */
+export function basePrefix(billId: string): string {
+  let token = (billId ?? '').trim().toUpperCase().split(/\s+/)[0] ?? ''
+  while (token.length > 1 && !BASE_PREFIXES.has(token)) {
+    token = token.slice(1)
+  }
+  return BASE_PREFIXES.has(token) ? token : ''
+}
+
+export type LegislationKind = 'bill' | 'floor-resolution' | 'two-chamber-no-governor' | 'appointment'
+
+/** What lifecycle this legislation follows. Bills go to the governor; floor
+ *  resolutions (HR/SR) live and die in one chamber; concurrent resolutions,
+ *  memorials, joint resolutions, and initiatives pass both chambers but never
+ *  reach the governor's desk. */
+export function inferLegislationKind(variants: Variant[]): LegislationKind {
+  const prefix = basePrefix(canonicalBillId(variants))
+  if (prefix === 'HB' || prefix === 'SB') return 'bill'
+  if (prefix === 'HR' || prefix === 'SR') return 'floor-resolution'
+  if (prefix === 'GA') return 'appointment'
+  if (prefix) return 'two-chamber-no-governor'
+  return 'bill'
+}
+
+/** Shortest bill id in the family — e.g. "HB 1217" among SHB/2SHB/EHB variants. */
+export function canonicalBillId(variants: Variant[]): string {
+  return variants
     .map((v) => (v.bill_id ?? '').trim().toUpperCase())
     .filter(Boolean)
     .sort((a, b) => a.length - b.length || a.localeCompare(b))[0] ?? ''
-  if (base.includes('SB')) return 'Senate'
+}
+
+/** Origin chamber inferred from the canonical prefix (H-prefixed → House; S-prefixed and GA → Senate). */
+export function inferOriginChamber(variants: Variant[]): Chamber {
+  const prefix = basePrefix(canonicalBillId(variants))
+  if (prefix.startsWith('S') || prefix === 'GA') return 'Senate'
+  if (prefix.startsWith('H')) return 'House'
   return 'House'
 }
 
@@ -152,19 +195,65 @@ export function inferExplicitChamber(e: StatusEvent): ExplicitChamber {
   return 'Unknown'
 }
 
+/** Logical rank for same-date post-legislative events so the display never
+ *  shows "Chapter 112, 2026 Laws" before "Governor signed". In-chamber events
+ *  keep their alphabetical tiebreak (rank 0) to preserve attribution behavior. */
+function sameDateRank(e: StatusEvent): number {
+  const h = normalize(e.history_line)
+  if (h.includes('delivered to governor') || h.includes('returned to governor')) return 1
+  if (h.includes('governor signed') || h.includes('governor vetoed') || h.includes('governor partially vetoed') || h.includes('partial veto')) return 2
+  if (h.includes('chapter ')) return 3
+  if (h.includes('effective date') || h.includes('filed with secretary of state')) return 4
+  return 0
+}
+
 /** Canonical chronological ordering. Mirrors the data-client SQL ordering
  *  (action_date, history_line, bill_id) so every consumer attributes and
- *  renders over the exact same sequence. */
+ *  renders over the exact same sequence — with one addition: same-date
+ *  post-legislative events sort in procedural order (delivered → governor
+ *  acted → chaptered → effective) rather than alphabetically. */
 export function sortStatusEvents<T extends StatusEvent>(events: T[]): T[] {
   return events.slice().sort((a, b) => {
     const ad = a.action_date ?? ''
     const bd = b.action_date ?? ''
     if (ad !== bd) return ad.localeCompare(bd)
+    const ar = sameDateRank(a)
+    const br = sameDateRank(b)
+    if (ar !== br) return ar - br
     const ah = a.history_line ?? ''
     const bh = b.history_line ?? ''
     if (ah !== bh) return ah.localeCompare(bh)
     return (a.bill_id ?? '').localeCompare(b.bill_id ?? '')
   })
+}
+
+export type EnactmentInfo = {
+  /** e.g. "Chapter 112, 2026 Laws" */
+  chapter: string | null
+  chapter_date: string | null
+  /** e.g. ["6/11/2026"] — a bill can have multiple effective dates by section */
+  effective_dates: string[]
+}
+
+/** Pull the session-law chapter citation and effective date(s) out of the
+ *  status history so they can be shown as first-class fields. */
+export function extractEnactment(events: StatusEvent[]): EnactmentInfo {
+  let chapter: string | null = null
+  let chapterDate: string | null = null
+  const effectiveDates: string[] = []
+  for (const e of events) {
+    const line = (e.history_line ?? '').trim()
+    const chapterMatch = line.match(/chapter\s+\d+,\s*\d{4}\s+laws/i)
+    if (chapterMatch && !chapter) {
+      chapter = chapterMatch[0].replace(/\s+/g, ' ')
+      chapterDate = e.action_date ?? null
+    }
+    const effectiveMatch = line.match(/effective date\s+([0-9/]+)/i)
+    if (effectiveMatch && !effectiveDates.includes(effectiveMatch[1])) {
+      effectiveDates.push(effectiveMatch[1])
+    }
+  }
+  return { chapter, chapter_date: chapterDate, effective_dates: effectiveDates }
 }
 
 /**

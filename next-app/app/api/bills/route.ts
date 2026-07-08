@@ -19,17 +19,12 @@ export async function GET(req: NextRequest) {
   const topics = topicsParam ? topicsParam.split(',').map((t) => t.trim()).filter(Boolean) : null
 
   const client = getDataClient()
+  const filterArgs = { biennium, search, onlyActive, committee, governorStage, topics }
   const payload: Record<string, unknown> = {
-    items: client.billList({
-      biennium,
-      search,
-      onlyActive,
-      committee,
-      governorStage,
-      topics,
-      limit,
-      offset,
-    }),
+    items: client.billList({ ...filterArgs, limit, offset }),
+    total: client.billListTotal(filterArgs),
+    limit,
+    offset,
   }
   if (includeFilters) payload.committees = client.listCommitteesForFilter(biennium)
   return NextResponse.json(payload)

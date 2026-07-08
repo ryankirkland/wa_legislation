@@ -2,6 +2,7 @@ import type { BillDetail } from '@/lib/data-client/types'
 import {
   type Chamber,
   attributeChambers,
+  inferLegislationKind,
   inferOriginChamber,
   isCommitteeActionEvent,
   isFloorCalendarEvent,
@@ -148,13 +149,15 @@ export function deriveBillWorkflowTimeline(detail: BillDetail): BillWorkflowStag
     findFirst(events, (e) => /chapter \d+,\s*\d{4} laws\./i.test((e.history_line ?? '').trim())) ??
     findFirst(events, (e) => /^c\s+\d+\s+l\s+\d+$/i.test((e.status ?? '').trim()))
 
-  const stageDefs: Array<{
+  type StageDef = {
     key: string
     label: string
     chamber?: Chamber
     date: string | null
     rawStatus: string | null
-  }> = [
+  }
+
+  const originStages: StageDef[] = [
     {
       key: `${origin.toLowerCase()}-introduced`,
       label: 'Introduced',
@@ -183,6 +186,9 @@ export function deriveBillWorkflowTimeline(detail: BillDetail): BillWorkflowStag
       date: originPass?.event.action_date ?? null,
       rawStatus: shortEventLabel(originPass?.event ?? null),
     },
+  ]
+
+  const otherStages: StageDef[] = [
     {
       key: `${other.toLowerCase()}-introduced`,
       label: 'Introduced',
@@ -211,12 +217,16 @@ export function deriveBillWorkflowTimeline(detail: BillDetail): BillWorkflowStag
       date: otherPass?.event.action_date ?? null,
       rawStatus: shortEventLabel(otherPass?.event ?? null),
     },
-    {
-      key: 'passed-legislature',
-      label: 'Passed Legislature',
-      date: passedLegislature?.event.action_date ?? null,
-      rawStatus: shortEventLabel(passedLegislature?.event ?? null),
-    },
+  ]
+
+  const passedLegislatureStage: StageDef = {
+    key: 'passed-legislature',
+    label: 'Passed Legislature',
+    date: passedLegislature?.event.action_date ?? null,
+    rawStatus: shortEventLabel(passedLegislature?.event ?? null),
+  }
+
+  const governorStages: StageDef[] = [
     {
       key: 'on-governor-desk',
       label: "On Governor's Desk",
@@ -236,6 +246,47 @@ export function deriveBillWorkflowTimeline(detail: BillDetail): BillWorkflowStag
       rawStatus: shortEventLabel(sessionLaw?.event ?? null),
     },
   ]
+
+  // The lifecycle depends on the legislation type: bills go to the governor,
+  // floor resolutions (HR/SR) never leave their chamber, and concurrent
+  // resolutions / memorials / joint resolutions pass both chambers but skip
+  // the governor. Rendering governor stages for a resolution would show steps
+  // that can never happen.
+  const kind = inferLegislationKind(detail.variants)
+  let stageDefs: StageDef[]
+  if (kind === 'floor-resolution') {
+    const adopted = findFirst(events, (e) => normalizeText(e.history_line).startsWith('adopted'))
+    stageDefs = [
+      originStages[0],
+      // Floor resolutions often skip committee entirely — only show the stage
+      // when a committee event actually exists, so we don't imply a gap.
+      ...(originCommittee ? [originStages[1]] : []),
+      {
+        key: `${origin.toLowerCase()}-adopted`,
+        label: 'Adopted',
+        chamber: origin,
+        date: adopted?.event.action_date ?? null,
+        rawStatus: shortEventLabel(adopted?.event ?? null),
+      },
+    ]
+  } else if (kind === 'two-chamber-no-governor') {
+    const filed = findFirst(events, (e) => normalizeText(e.history_line).includes('filed with secretary of state'))
+    stageDefs = [
+      ...originStages,
+      ...otherStages,
+      passedLegislatureStage,
+      ...(filed
+        ? [{
+            key: 'filed-secretary-of-state',
+            label: 'Filed with Secretary of State',
+            date: filed.event.action_date ?? null,
+            rawStatus: shortEventLabel(filed.event),
+          }]
+        : []),
+    ]
+  } else {
+    stageDefs = [...originStages, ...otherStages, passedLegislatureStage, ...governorStages]
+  }
 
   // Furthest step actually reached (highest index with a recorded date).
   let lastComplete = -1
