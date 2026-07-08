@@ -85,6 +85,23 @@ Resume an interrupted run from bill 1500:
 python ingest.py --start-from 1500
 ```
 
+Backfill a historical biennium (e.g. 2023-24):
+```bash
+python ingest.py --since 2023-01-01 --status-begin 2023-01-01 --status-end 2024-12-31
+```
+
+Notes on historical backfills:
+- Takes hours (polite pacing against the WA web services). Safe to run
+  while the dev server is up — the DB is in WAL mode, so readers don't
+  block the writer. Use `--start-from <bill#>` to resume after interruption.
+- Bills, sponsors, votes, status history, documents, and governor outcomes
+  are fully historical. **Committee rosters/membership are current-only**
+  (the WA `GetActiveCommittees` endpoints have no historical variant), so
+  committee pages for past biennia will be sparse.
+- The FTS search index is rebuilt automatically at the end of the run.
+- All biennium dropdowns populate from the DB; the newest biennium remains
+  the default everywhere.
+
 Ingest into a scratch database:
 ```bash
 python ingest.py --db wa_leg_scratch.sqlite
