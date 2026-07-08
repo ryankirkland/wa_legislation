@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { getDataClient } from '@/lib/data-client'
 import { PartyBadge } from '@/components/Badges'
+import { FindMyLegislators } from '@/components/FindMyLegislators'
 
 type Props = {
   searchParams?: Promise<{ biennium?: string; q?: string; chamber?: string; party?: string; district?: string }>
@@ -35,6 +36,9 @@ export default async function LegislatorsPage({ searchParams }: Props) {
   return (
     <>
       <h1>Legislators</h1>
+      <div style={{ marginBottom: 12 }}>
+        <FindMyLegislators />
+      </div>
       <div className="toolbar">
         <form method="get" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <label htmlFor="biennium">Biennium</label>
