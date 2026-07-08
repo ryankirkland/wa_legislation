@@ -1635,6 +1635,14 @@ def ingest_since(db_path: str, since_date: str, status_begin: str, status_end: s
         if dq["hard_failures"]:
             raise RuntimeError("Data quality hard failures: " + " | ".join(dq["hard_failures"]))
 
+        try:
+            from helpers.build_fts_index import build_fts_index
+            fts_stats = build_fts_index(conn)
+            print(f"FTS index rebuilt: {fts_stats['indexed_families']} families, {fts_stats['with_full_text']} with full text")
+        except Exception as exc:
+            # Search degrades gracefully without the index; don't fail the run.
+            print(f"WARNING: FTS index rebuild failed: {exc}")
+
         db.finish_ingest_run(conn, run_id, status="success")
         conn.commit()
     except Exception as exc:

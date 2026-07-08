@@ -14,8 +14,9 @@ from __future__ import annotations
 import argparse
 import sqlite3
 
-# Telltale prefixes of UTF-8 bytes mis-decoded as Latin-1.
-MOJIBAKE_MARKERS = ("ï»¿", "Â", "â€", "Ã")
+# Telltale prefixes of UTF-8 bytes mis-decoded as Latin-1. "â" alone covers
+# sequences whose continuation bytes are invisible C1 controls.
+MOJIBAKE_MARKERS = ("ï»¿", "Â", "â", "Ã")
 
 # Fallback for mixed-encoding rows (mojibake alongside already-correct UTF-8,
 # where a whole-text latin-1 round-trip raises): map the common UTF-8-as-Latin-1
@@ -24,6 +25,7 @@ SEQUENCE_FIXES = (
     ("ï»¿", ""),        # BOM
     ("Â\xa0", " "),     # NBSP
     ("Â ", " "),        # NBSP variant
+    # cp1252-style mojibake (continuation bytes shown as printable chars)
     ("â€™", "’"),  # right single quote
     ("â€˜", "‘"),  # left single quote
     ("â€œ", "“"),  # left double quote
@@ -31,6 +33,17 @@ SEQUENCE_FIXES = (
     ("â€“", "–"),  # en dash
     ("â€”", "—"),  # em dash
     ("â€¦", "…"),  # ellipsis
+    # latin-1-style mojibake (continuation bytes land in the invisible
+    # C1 control range U+0080–U+009F)
+    ("â\x80\x99", "’"),
+    ("â\x80\x98", "‘"),
+    ("â\x80\x9c", "“"),
+    ("â\x80\x9d", "”"),
+    ("â\x80\x93", "–"),
+    ("â\x80\x94", "—"),
+    ("â\x80¦", "…"),
+    ("â\x80¢", "•"),
+    ("â\x80¯", " "),  # narrow no-break space
     ("Â§", "§"),        # section sign
     ("Â", ""),          # stray leftover
 )
