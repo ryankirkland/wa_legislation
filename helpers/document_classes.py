@@ -1,4 +1,5 @@
 import requests
+from helpers.raw_store import raw_get
 from lxml import etree
 
 BASE = "https://wslwebservices.leg.wa.gov/legislativedocumentservice.asmx"
@@ -10,7 +11,7 @@ def get_document_classes_root(biennium: str, timeout: int = 60) -> etree._Elemen
         GET /GetDocumentClasses
     """
     url = f"{BASE}/GetDocumentClasses"
-    r = requests.get(url, params={"biennium": biennium}, timeout=timeout)
+    r = raw_get(url, params={"biennium": biennium}, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 
@@ -29,7 +30,7 @@ def get_documents_by_class_root(biennium: str, document_class: str, timeout: int
     last_exc = None
     for params in param_options:
         try:
-            r = requests.get(url, params=params, timeout=timeout)
+            r = raw_get(url, params=params, timeout=timeout)
             r.raise_for_status()
             return etree.fromstring(r.content)
         except Exception as exc:
@@ -45,7 +46,7 @@ def get_all_documents_by_class_root(biennium: str, document_class: str, timeout:
         GET /GetAllDocumentsByClass?biennium=...&documentClass=...
     """
     url = f"{BASE}/GetAllDocumentsByClass"
-    r = requests.get(url, params={"biennium": biennium, "documentClass": document_class}, timeout=timeout)
+    r = raw_get(url, params={"biennium": biennium, "documentClass": document_class}, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 

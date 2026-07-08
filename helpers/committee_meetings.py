@@ -1,4 +1,5 @@
 import requests
+from helpers.raw_store import raw_get
 from lxml import etree
 
 BASE = "https://wslwebservices.leg.wa.gov/committeemeetingservice.asmx"
@@ -10,7 +11,7 @@ def get_committee_meetings_root(begin_date: str, end_date: str, timeout: int = 6
         GET /GetCommitteeMeetings?beginDate=YYYY-MM-DD&endDate=YYYY-MM-DD
     """
     url = f"{BASE}/GetCommitteeMeetings"
-    r = requests.get(url, params={"beginDate": begin_date, "endDate": end_date}, timeout=timeout)
+    r = raw_get(url, params={"beginDate": begin_date, "endDate": end_date}, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 
@@ -21,7 +22,7 @@ def get_revised_committee_meetings_root(changed_since_date: str, timeout: int = 
         GET /GetRevisedCommitteeMeetings?changedSinceDate=YYYY-MM-DD
     """
     url = f"{BASE}/GetRevisedCommitteeMeetings"
-    r = requests.get(url, params={"changedSinceDate": changed_since_date}, timeout=timeout)
+    r = raw_get(url, params={"changedSinceDate": changed_since_date}, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 
@@ -32,7 +33,7 @@ def get_committee_meeting_items_root(agenda_id: int, timeout: int = 60) -> etree
         GET /GetCommitteeMeetingItems?agendaId=<AgendaId>
     """
     url = f"{BASE}/GetCommitteeMeetingItems"
-    r = requests.get(url, params={"agendaId": agenda_id}, timeout=timeout)
+    r = raw_get(url, params={"agendaId": agenda_id}, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 

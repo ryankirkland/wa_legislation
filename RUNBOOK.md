@@ -90,6 +90,16 @@ Backfill a historical biennium (e.g. 2023-24):
 python ingest.py --since 2023-01-01 --status-begin 2023-01-01 --status-end 2024-12-31
 ```
 
+### Raw payload capture (bronze layer)
+
+Every WA web-service response is automatically recorded to `wa_leg_raw.sqlite`
+(zlib-compressed, deduplicated by request + content hash) via
+`helpers/raw_store.py` before parsing. If the main table schema ever needs
+restructuring, history can be replayed from this store instead of re-fetching
+the API. Override the location with `WA_LEG_RAW_DB=/path/to/raw.sqlite`.
+Bill-text HTML from the text pipeline is deliberately excluded (stable,
+re-fetchable by URL, extraction already persisted).
+
 Notes on historical backfills:
 - Takes hours (polite pacing against the WA web services). Safe to run
   while the dev server is up — the DB is in WAL mode, so readers don't

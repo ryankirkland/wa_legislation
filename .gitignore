@@ -49,3 +49,7 @@ wa_leg.sqlite-*
 
 # Backfill logs
 backfill_*.log
+
+# Bronze layer (raw API payloads)
+wa_leg_raw.sqlite
+wa_leg_raw.sqlite-*

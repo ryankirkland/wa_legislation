@@ -1,4 +1,5 @@
 import requests
+from helpers.raw_store import raw_get
 from lxml import etree
 
 BASE = "https://wslwebservices.leg.wa.gov/legislationservice.asmx"
@@ -23,7 +24,7 @@ def get_bill_sponsors_root(bill_id: str, biennium: str, timeout: int = 60) -> et
         "billId": bill_id,
     }
 
-    r = requests.get(url, params=params, timeout=timeout)
+    r = raw_get(url, params=params, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 if __name__ == "__main__":

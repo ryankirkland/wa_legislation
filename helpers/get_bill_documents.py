@@ -1,4 +1,5 @@
 import requests
+from helpers.raw_store import raw_get
 from lxml import etree
 from bs4 import BeautifulSoup  # pip install beautifulsoup4
 
@@ -11,7 +12,7 @@ def get_documents_root(biennium: str, named_like: str, *, timeout: int = 60) -> 
     Returns XML that includes document metadata + URLs to PDF/HTM.
     """
     url = f"{DOC_BASE}/GetDocuments"
-    r = requests.get(url, params={"biennium": biennium, "namedLike": named_like}, timeout=timeout)
+    r = raw_get(url, params={"biennium": biennium, "namedLike": named_like}, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 

@@ -1,4 +1,5 @@
 import requests
+from helpers.raw_store import raw_get
 from lxml import etree
 
 BASE = "https://wslwebservices.leg.wa.gov/sponsorservice.asmx"
@@ -13,7 +14,7 @@ def get_sponsor_roster_root(biennium: str, timeout: int = 60) -> etree._Element:
         XML root element for ArrayOfMember.
     """
     url = f"{BASE}/GetSponsors"
-    r = requests.get(url, params={"biennium": biennium}, timeout=timeout)
+    r = raw_get(url, params={"biennium": biennium}, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 

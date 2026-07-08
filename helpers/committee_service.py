@@ -1,4 +1,5 @@
 import requests
+from helpers.raw_store import raw_get
 from lxml import etree
 
 BASE = "https://wslwebservices.leg.wa.gov/committeeservice.asmx"
@@ -13,7 +14,7 @@ def get_active_committees_root(timeout: int = 60) -> etree._Element:
         XML root element for ArrayOfCommittee.
     """
     url = f"{BASE}/GetActiveCommittees"
-    r = requests.get(url, timeout=timeout)
+    r = raw_get(url, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 
@@ -24,7 +25,7 @@ def get_active_committee_members_root(agency: str, committee_name: str, timeout:
         GET /GetActiveCommitteeMembers?agency=House|Senate&committeeName=<name>
     """
     url = f"{BASE}/GetActiveCommitteeMembers"
-    r = requests.get(url, params={"agency": agency, "committeeName": committee_name}, timeout=timeout)
+    r = raw_get(url, params={"agency": agency, "committeeName": committee_name}, timeout=timeout)
     r.raise_for_status()
     return etree.fromstring(r.content)
 
