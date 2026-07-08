@@ -135,6 +135,8 @@ export type BillDetail = {
   text_versions: any[]
   text_assets_loaded: boolean
   ai_summary: string
+  /** Set when a real generated summary exists in ai_summaries; null = placeholder text. */
+  ai_summary_meta: { model: string; generated_at: string } | null
 }
 
 export type LegislatorListItem = {
@@ -202,6 +204,8 @@ export type LegislatorDetail = {
     legal_title: string | null
     introduced_date: string | null
   }>
+  ai_summary: string | null
+  ai_summary_meta: { model: string; generated_at: string } | null
 }
 
 export type CommitteeListItem = {

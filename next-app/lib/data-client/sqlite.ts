@@ -161,6 +161,19 @@ function findAmendmentMatchForMotion(
   return match?.row ?? null
 }
 
+/** Fetch a generated AI summary from the ai_summaries table (written by
+ *  api/ai_summaries.py). Returns null when absent or the table doesn't exist. */
+function getAiSummary(
+  entityType: 'bill' | 'legislator',
+  entityKey: string,
+): { summary: string; model: string; generated_at: string } | null {
+  if (!tableExists('ai_summaries')) return null
+  return one<{ summary: string; model: string; generated_at: string }>(
+    `SELECT summary, model, generated_at FROM ai_summaries WHERE entity_type = @t AND entity_key = @k`,
+    { t: entityType, k: entityKey },
+  ) ?? null
+}
+
 /** Shared WHERE builder for billList and billListTotal so the visible rows and
  *  the reported total can never disagree. */
 function buildBillListFilters(args: {
@@ -1091,11 +1104,15 @@ export const sqliteDataClient: DataClient = {
       version_diffs: versionDiffs,
       text_versions: textVersions,
       text_assets_loaded: textAssetsLoaded,
-      ai_summary: textAssetsLoaded
-        ? 'Text and diff artifacts loaded from pipeline-generated SQLite tables.'
-        : includeTextAssets
-          ? 'No text/diff artifacts found yet for this bill. Run the text pipeline to precompute them.'
-          : 'Text and diff artifacts are pipeline-generated and can be loaded on demand.',
+      ...(() => {
+        const generated = getAiSummary('bill', `${biennium}:${billNumber}`)
+        return {
+          ai_summary: generated?.summary ?? 'AI summary not yet generated for this bill.',
+          ai_summary_meta: generated
+            ? { model: generated.model, generated_at: generated.generated_at }
+            : null,
+        }
+      })(),
     } satisfies BillDetail
   },
 
@@ -1369,6 +1386,7 @@ export const sqliteDataClient: DataClient = {
       { legislator_id: legislatorId, biennium: profile.biennium },
     )
 
+    const legislatorSummary = getAiSummary('legislator', String(legislatorId))
     return {
       profile,
       bills_over_time: billsOverTime,
@@ -1376,6 +1394,10 @@ export const sqliteDataClient: DataClient = {
       vote_activity: voteActivity,
       committees,
       sponsored_bills: sponsoredBills,
+      ai_summary: legislatorSummary?.summary ?? null,
+      ai_summary_meta: legislatorSummary
+        ? { model: legislatorSummary.model, generated_at: legislatorSummary.generated_at }
+        : null,
     } satisfies LegislatorDetail
   },
 

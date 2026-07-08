@@ -138,11 +138,19 @@ export default async function BillDetailPage({ params }: Props) {
 
       <div className="card" style={{ marginTop: 12, marginBottom: 12 }}>
         <h3>AI Summary</h3>
-        <p className="muted" style={{ marginBottom: 0 }}>
-          {data.ai_summary && !/not available|not generated/i.test(data.ai_summary)
-            ? data.ai_summary
-            : 'AI summary placeholder: this section will provide a plain-language summary of the bill, likely impacts, and key changes between versions once generation is enabled in the pipeline.'}
-        </p>
+        {data.ai_summary_meta ? (
+          <>
+            <p style={{ marginBottom: 6 }}>{data.ai_summary}</p>
+            <p className="muted" style={{ fontSize: 11, marginBottom: 0 }}>
+              AI-generated ({data.ai_summary_meta.model}, {data.ai_summary_meta.generated_at.slice(0, 10)}).
+              May contain errors — refer to the official bill text below.
+            </p>
+          </>
+        ) : (
+          <p className="muted" style={{ marginBottom: 0 }}>
+            AI summary not yet generated for this bill.
+          </p>
+        )}
       </div>
 
       <BillWorkflowTimeline stages={workflowStages} biennium={data.biennium} committees={committeeRefs} />

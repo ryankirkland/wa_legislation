@@ -191,15 +191,26 @@ export default async function LegislatorDetailPage({ params }: Props) {
       </div>
 
       <div style={{ marginTop: 12 }}>
-        <AiSummaryPlaceholder
-          contextLabel={data.profile.long_name ?? `legislator ${legislatorId}`}
-          prompts={[
-            'Voting pattern summary by chamber and issue area',
-            'Top sponsorship themes and frequent policy topics',
-            'Notable bipartisan or caucus-aligned voting patterns',
-            'Recent activity highlights based on votes and sponsored bills',
-          ]}
-        />
+        {data.ai_summary && data.ai_summary_meta ? (
+          <div className="card">
+            <h3>AI Summary</h3>
+            <p style={{ marginBottom: 6 }}>{data.ai_summary}</p>
+            <p className="muted" style={{ fontSize: 11, marginBottom: 0 }}>
+              AI-generated ({data.ai_summary_meta.model}, {data.ai_summary_meta.generated_at.slice(0, 10)}).
+              Describes the legislative record only; may contain errors.
+            </p>
+          </div>
+        ) : (
+          <AiSummaryPlaceholder
+            contextLabel={data.profile.long_name ?? `legislator ${legislatorId}`}
+            prompts={[
+              'Voting pattern summary by chamber and issue area',
+              'Top sponsorship themes and frequent policy topics',
+              'Notable bipartisan or caucus-aligned voting patterns',
+              'Recent activity highlights based on votes and sponsored bills',
+            ]}
+          />
+        )}
       </div>
 
       <LegislatorVoteActivityTable biennium={data.profile.biennium} rows={data.vote_activity} />
