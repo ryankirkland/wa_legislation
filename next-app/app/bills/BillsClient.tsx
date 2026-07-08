@@ -21,9 +21,6 @@ async function fetchJson<T>(url: string): Promise<T> {
   return res.json() as Promise<T>
 }
 
-// Cache topic tags per bill number to avoid redundant fetches
-const topicCache = new Map<string, string[]>()
-
 export function BillsClient() {
   const [biennia, setBiennia] = useState<string[]>([])
   const [biennium, setBiennium] = useState('2025-26')
@@ -38,7 +35,6 @@ export function BillsClient() {
   const [offset, setOffset] = useState(0)
   const [committees, setCommittees] = useState<string[]>([])
   const [topicOptions, setTopicOptions] = useState<TopicOption[]>([])
-  const [billTopics, setBillTopics] = useState<Record<string, string[]>>({})
   const [error, setError] = useState('')
 
   // Load biennia
@@ -99,48 +95,6 @@ export function BillsClient() {
     return () => { cancelled = true }
   }, [biennium, q, committee, governorStage, selectedTopics, onlyActive, offset])
 
-  // Fetch topic tags for visible bills (batched, cached)
-  useEffect(() => {
-    if (!biennium || !rows.length) return
-    let cancelled = false
-    const missing = rows.filter((r) => {
-      const key = `${biennium}-${r.bill_number}`
-      return !topicCache.has(key)
-    })
-    if (!missing.length) {
-      // All cached — update state from cache
-      const snapshot: Record<string, string[]> = {}
-      rows.forEach((r) => {
-        const key = `${biennium}-${r.bill_number}`
-        snapshot[key] = topicCache.get(key) ?? []
-      })
-      setBillTopics(snapshot)
-      return
-    }
-    // Fetch missing in parallel (up to 50 at a time to avoid overwhelming)
-    const batch = missing.slice(0, 50)
-    Promise.all(
-      batch.map((r) =>
-        fetchJson<{ topics: string[] }>(
-          `/api/bills/${encodeURIComponent(biennium)}/${r.bill_number}/topics`
-        ).then((res) => ({ bill_number: r.bill_number, topics: res.topics ?? [] }))
-         .catch(() => ({ bill_number: r.bill_number, topics: [] }))
-      )
-    ).then((results) => {
-      if (cancelled) return
-      results.forEach(({ bill_number, topics }) => {
-        topicCache.set(`${biennium}-${bill_number}`, topics)
-      })
-      const snapshot: Record<string, string[]> = {}
-      rows.forEach((r) => {
-        const key = `${biennium}-${r.bill_number}`
-        snapshot[key] = topicCache.get(key) ?? []
-      })
-      setBillTopics(snapshot)
-    })
-    return () => { cancelled = true }
-  }, [biennium, rows])
-
   return (
     <>
       <h1>Bills</h1>
@@ -190,20 +144,16 @@ export function BillsClient() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => {
-                const key = `${biennium}-${r.bill_number}`
-                const tags = billTopics[key] ?? []
-                return (
-                  <tr key={key}>
-                    <td><Link href={`/bills/${r.biennium}/${r.bill_number}`}><BillIdDisplay billId={r.bill_id} /></Link></td>
-                    <td><StageBadge row={r} /></td>
-                    <td>{r.short_description}</td>
-                    <td>
-                      <TopicTagList topics={tags} biennium={biennium} max={2} />
-                    </td>
-                  </tr>
-                )
-              })}
+              {rows.map((r) => (
+                <tr key={`${biennium}-${r.bill_number}`}>
+                  <td><Link href={`/bills/${r.biennium}/${r.bill_number}`}><BillIdDisplay billId={r.bill_id} /></Link></td>
+                  <td><StageBadge row={r} /></td>
+                  <td>{r.short_description}</td>
+                  <td>
+                    <TopicTagList topics={r.topics} biennium={biennium} max={2} />
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>

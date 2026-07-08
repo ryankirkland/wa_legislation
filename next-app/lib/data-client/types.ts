@@ -16,6 +16,9 @@ export type BillFeedItem = {
   current_history_line: string | null
   variants: number
   governor_stage: string
+  /** Topic tags, batched into the list query — one query per page instead of
+   *  one HTTP request per bill. */
+  topics: string[]
 }
 
 export type HomeSummary = {

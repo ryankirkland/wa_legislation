@@ -661,7 +661,7 @@ export const sqliteDataClient: DataClient = {
     params.limit = limit
     params.offset = offset
 
-    return all<BillFeedItem>(
+    const rows = all<Omit<BillFeedItem, 'topics'>>(
       `
       WITH gov_outcomes AS (
         -- Single join + conditional aggregation replaces 3 correlated EXISTS per row (~200x faster)
@@ -711,6 +711,30 @@ export const sqliteDataClient: DataClient = {
       `,
       params,
     )
+
+    // Batch topic tags for the whole page in one view query (~20ms) instead of
+    // the former one-request-per-bill N+1 (~400ms each through HTTP).
+    const topicsByBill = new Map<number, string[]>()
+    if (rows.length && tableExists('v_bill_topics')) {
+      const placeholders = rows.map((_, i) => `@bn_${i}`).join(', ')
+      const topicParams: Record<string, unknown> = { biennium }
+      rows.forEach((r, i) => { topicParams[`bn_${i}`] = r.bill_number })
+      const topicRows = all<{ bill_number: number; topic: string }>(
+        `
+        SELECT DISTINCT bill_number, topic
+        FROM v_bill_topics
+        WHERE biennium = @biennium AND bill_number IN (${placeholders}) AND topic IS NOT NULL
+        ORDER BY bill_number, topic
+        `,
+        topicParams,
+      )
+      for (const t of topicRows) {
+        const list = topicsByBill.get(t.bill_number) ?? []
+        list.push(t.topic)
+        topicsByBill.set(t.bill_number, list)
+      }
+    }
+    return rows.map((r) => ({ ...r, topics: topicsByBill.get(r.bill_number) ?? [] }))
   },
 
   billListTotal({ biennium, search, onlyActive = false, committee, governorStage, topics }) {
