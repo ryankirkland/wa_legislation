@@ -311,8 +311,12 @@ CREATE TABLE IF NOT EXISTS ingest_issues (
 
 
 def connect(db_path: str) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path)
+    # Generous lock timeout: long ingest runs share the WAL database with the
+    # Next.js app, whose app-table connections are writable. The 5s default
+    # aborted a multi-hour backfill mid-run with "database is locked".
+    conn = sqlite3.connect(db_path, timeout=60)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
     return conn
 
 
