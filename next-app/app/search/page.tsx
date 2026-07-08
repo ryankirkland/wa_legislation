@@ -59,18 +59,11 @@ function maybeRedirectExactMatch(
   }
 }
 
-// Group bill variants by bill_number, picking the shortest bill_id as primary
-function groupBills(bills: ReturnType<ReturnType<typeof getDataClient>['search']>['bills']) {
-  const map = new Map<number, typeof bills>()
-  for (const b of bills) {
-    const group = map.get(b.bill_number) ?? []
-    group.push(b)
-    map.set(b.bill_number, group)
-  }
-  return Array.from(map.values()).map((group) => {
-    const primary = group.reduce((a, b) => a.bill_id.length <= b.bill_id.length ? a : b)
-    return { primary, variants: group.length }
-  })
+/** Render an FTS snippet whose highlights are delimited with [[ and ]].
+ *  Splitting client-side avoids dangerouslySetInnerHTML on bill text. */
+function renderSnippet(snippet: string) {
+  const parts = snippet.split(/\[\[|\]\]/)
+  return parts.map((part, i) => (i % 2 === 1 ? <mark key={i}>{part}</mark> : <span key={i}>{part}</span>))
 }
 
 export default async function SearchPage({ searchParams }: Props) {
@@ -83,8 +76,6 @@ export default async function SearchPage({ searchParams }: Props) {
   if (results && query.length >= 2) {
     maybeRedirectExactMatch(biennium, query, results)
   }
-
-  const groupedBills = results ? groupBills(results.bills) : []
 
   return (
     <>
@@ -114,22 +105,44 @@ export default async function SearchPage({ searchParams }: Props) {
       {results ? (
         <div className="grid two">
           <section className="card">
-            <h3>Bills ({groupedBills.length})</h3>
+            <h3>Bills ({results.bills.length})</h3>
             <div className="table-wrap"><table><thead><tr><th>Bill</th><th>Description</th></tr></thead><tbody>
-              {groupedBills.map(({ primary, variants }) => (
-                <tr key={`${primary.bill_id}-${primary.bill_number}`}>
+              {results.bills.map((b) => (
+                <tr key={`${b.bill_id}-${b.bill_number}`}>
                   <td>
-                    <Link href={`/bills/${biennium}/${primary.bill_number}`}>{primary.bill_id}</Link>
-                    {variants > 1 && (
-                      <span className="variant-badge" title={`${variants} versions of this bill`}>+{variants - 1}</span>
+                    <Link href={`/bills/${biennium}/${b.bill_number}`}>{b.bill_id}</Link>
+                    {b.variants > 1 && (
+                      <span className="variant-badge" title={`${b.variants} versions of this bill`}>+{b.variants - 1}</span>
                     )}
                   </td>
-                  <td>{primary.short_description}</td>
+                  <td>{b.short_description}</td>
                 </tr>
               ))}
-              {!groupedBills.length ? <tr><td colSpan={2}>No bill matches</td></tr> : null}
+              {!results.bills.length ? <tr><td colSpan={2}>No bill matches</td></tr> : null}
             </tbody></table></div>
           </section>
+
+          {results.text_matches.length > 0 ? (
+            <section className="card">
+              <h3>Matches in Bill Text ({results.text_matches.length})</h3>
+              <p className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+                Bills whose full text mentions your search, even when the title doesn&apos;t.
+              </p>
+              <div className="table-wrap"><table><thead><tr><th>Bill</th><th>Excerpt</th></tr></thead><tbody>
+                {results.text_matches.map((m) => (
+                  <tr key={`text-${m.bill_number}`}>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <Link href={`/bills/${biennium}/${m.bill_number}`}>{m.bill_id}</Link>
+                      {m.short_description ? (
+                        <div className="muted" style={{ fontSize: 12 }}>{m.short_description}</div>
+                      ) : null}
+                    </td>
+                    <td style={{ fontSize: 13 }}>{m.snippet ? renderSnippet(m.snippet) : null}</td>
+                  </tr>
+                ))}
+              </tbody></table></div>
+            </section>
+          ) : null}
 
           <section className="card">
             <h3>Legislators ({results.legislators.length})</h3>

@@ -378,6 +378,42 @@ export const sqliteDataClient: DataClient = {
       `,
       { biennium, q: term, limit, ...boundary },
     )
+    // Full-text tier: matches inside actual bill text (FTS5). Excludes families
+    // the title tier already found so results don't duplicate. Guarded so
+    // search works unchanged when the index hasn't been built yet.
+    let textMatches: SearchResults['text_matches'] = []
+    if (tableExists('bill_text_fts')) {
+      // Quote each token so user input can't hit FTS5 query syntax (AND/OR/NEAR/*).
+      const ftsQuery = cleaned
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((t) => `"${t.replace(/"/g, '')}"`)
+        .join(' ')
+      if (ftsQuery) {
+        const titleHits = new Set(bills.map((b) => b.bill_number))
+        try {
+          const rows = all<{ bill_number: number; bill_id: string; short_description: string | null; snippet: string | null }>(
+            `
+            SELECT
+              f.bill_number,
+              f.bill_id,
+              NULLIF(f.title, '') AS short_description,
+              snippet(bill_text_fts, 6, '[[', ']]', ' … ', 14) AS snippet
+            FROM bill_text_fts f
+            WHERE bill_text_fts MATCH @match
+              AND f.biennium = @biennium
+            ORDER BY rank
+            LIMIT @limit
+            `,
+            { match: ftsQuery, biennium, limit },
+          )
+          textMatches = rows.filter((r) => !titleHits.has(r.bill_number))
+        } catch {
+          // Malformed FTS query (edge-case input) — fall back to title-only results.
+          textMatches = []
+        }
+      }
+    }
     const legislators = all<SearchResults['legislators'][number]>(
       `
       SELECT legislator_id, long_name, party, district
@@ -400,7 +436,7 @@ export const sqliteDataClient: DataClient = {
       `,
       { biennium, q: term, limit },
     )
-    return { bills, legislators, committees }
+    return { bills, text_matches: textMatches, legislators, committees }
   },
 
   homeSummary({ biennium, limit }) {

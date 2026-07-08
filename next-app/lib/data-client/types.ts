@@ -247,6 +247,9 @@ export type CommitteeDetail = {
 
 export type SearchResults = {
   bills: Array<{ bill_number: number; bill_id: string; short_description: string | null; variants: number }>
+  /** Full-text matches from bill text (FTS5), excluding bills already in `bills`.
+   *  Snippet highlights are delimited with [[ and ]] for safe client rendering. */
+  text_matches: Array<{ bill_number: number; bill_id: string; short_description: string | null; snippet: string | null }>
   legislators: Array<{ legislator_id: number; long_name: string | null; party: string | null; district: string | null }>
   committees: Array<{ committee_id: number; agency: string | null; name: string | null }>
 }
