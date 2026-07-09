@@ -303,7 +303,23 @@ def generate_summaries(
             print(f"\n===== {entity_type} {entity_key} (model={model}) =====\n{input_text[:1500]}\n")
             continue
 
-        summary = _summarize(client, model, system_prompt, input_text)
+        try:
+            summary = _summarize(client, model, system_prompt, input_text)
+        except Exception as exc:
+            import anthropic
+            if isinstance(exc, anthropic.AuthenticationError):
+                raise SystemExit("Authentication failed — check ANTHROPIC_API_KEY.") from exc
+            if isinstance(exc, anthropic.BadRequestError) and "credit balance" in str(exc).lower():
+                raise SystemExit(
+                    "The API account has no credits. Add credits at "
+                    "console.anthropic.com -> Plans & Billing, then re-run."
+                ) from exc
+            if isinstance(exc, anthropic.NotFoundError):
+                raise SystemExit(f"Unknown model id: {model}") from exc
+            print(f"  [error] {entity_type} {entity_key}: {exc}")
+            stats.setdefault("errors", 0)
+            stats["errors"] += 1
+            continue
         if summary is None:
             print(f"  [refused] {entity_type} {entity_key}")
             stats["refused"] += 1
