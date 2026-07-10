@@ -1,19 +1,41 @@
 import Anthropic from '@anthropic-ai/sdk'
+import OpenAI from 'openai'
 import { NextRequest } from 'next/server'
 import { getDataClient } from '@/lib/data-client'
 
 export const runtime = 'nodejs'
 
-const MODEL_ALIASES: Record<string, string> = {
+// Provider is auto-detected from which API key is set (override with
+// ASK_AI_PROVIDER=openai|anthropic). Model swaps via ASK_AI_MODEL.
+const ANTHROPIC_ALIASES: Record<string, string> = {
   opus: 'claude-opus-4-8',
   sonnet: 'claude-sonnet-5',
   haiku: 'claude-haiku-4-5',
   fable: 'claude-fable-5',
 }
+const OPENAI_ALIASES: Record<string, string> = {
+  large: 'gpt-5.1',
+  mini: 'gpt-5-mini',
+  nano: 'gpt-5-nano',
+}
+const DEFAULT_MODELS: Record<string, string> = {
+  anthropic: 'claude-opus-4-8',
+  openai: 'gpt-5.1',
+}
 
-function resolveModel(): string {
-  const raw = (process.env.ASK_AI_MODEL ?? 'claude-opus-4-8').trim()
-  return MODEL_ALIASES[raw.toLowerCase()] ?? raw
+function resolveProvider(): 'openai' | 'anthropic' | null {
+  const explicit = (process.env.ASK_AI_PROVIDER ?? '').trim().toLowerCase()
+  if (explicit === 'openai' || explicit === 'anthropic') return explicit
+  if (process.env.ANTHROPIC_API_KEY) return 'anthropic'
+  if (process.env.OPENAI_API_KEY) return 'openai'
+  return null
+}
+
+function resolveModel(provider: 'openai' | 'anthropic'): string {
+  const raw = (process.env.ASK_AI_MODEL ?? '').trim()
+  if (!raw) return DEFAULT_MODELS[provider]
+  const aliases = provider === 'anthropic' ? ANTHROPIC_ALIASES : OPENAI_ALIASES
+  return aliases[raw.toLowerCase()] ?? raw
 }
 
 // Dev-grade per-IP throttle, same pattern as the district-lookup route.
@@ -28,9 +50,9 @@ function rateLimited(ip: string): boolean {
   return recent.length > RATE_LIMIT
 }
 
-// Static system prompt — frozen so the prompt-cache prefix stays byte-identical
-// across every conversation. Volatile content (page context, retrieval) goes in
-// messages, after the cache breakpoint.
+// Static system prompt — frozen so provider-side prompt caching (explicit
+// breakpoints on Anthropic, automatic prefix caching on OpenAI) stays warm
+// across every conversation. Volatile content goes at the end of messages.
 const SYSTEM_PROMPT = `You are the assistant for Local Lens, a Washington State legislature tracker. You answer questions about Washington bills, legislators, committees, and the legislative process.
 
 Rules:
@@ -51,7 +73,7 @@ function condenseEvents(events: Array<{ action_date: string | null; history_line
 }
 
 /** Build context for the page the user is currently viewing. Stable per page,
- *  so it sits early in the message list under a cache breakpoint. */
+ *  so it sits early in the message list where prefix caching can reuse it. */
 function buildPageContext(path: string | null): string {
   if (!path) return ''
   const client = getDataClient()
@@ -118,9 +140,73 @@ function buildRetrieval(question: string): string {
   }
 }
 
+/** Common prompt assembly: page context on the first user turn, retrieval on
+ *  the last. Returns plain-text contents usable by either provider. */
+function assembleTurns(history: ChatMessage[], pageContext: string, retrieval: string): ChatMessage[] {
+  return history.map((m, i) => {
+    let content = m.content
+    if (i === 0 && pageContext) content = `<page_context>\n${pageContext}\n</page_context>\n\n${content}`
+    if (i === history.length - 1 && retrieval) content = `${content}\n\n<search_results>\n${retrieval}\n</search_results>`
+    return { role: m.role, content }
+  })
+}
+
+async function* anthropicDeltas(model: string, turns: ChatMessage[]): AsyncGenerator<string> {
+  const anthropic = new Anthropic()
+  const params = {
+    model,
+    max_tokens: 2048,
+    system: [{ type: 'text' as const, text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' as const } }],
+    messages: turns.map((t, i) => ({
+      role: t.role,
+      content: [
+        i === 0
+          ? { type: 'text' as const, text: t.content, cache_control: { type: 'ephemeral' as const } }
+          : { type: 'text' as const, text: t.content },
+      ],
+    })),
+  }
+  const stream =
+    model === 'claude-fable-5'
+      ? new Anthropic().beta.messages.stream({
+          ...params,
+          betas: ['server-side-fallback-2026-06-01'],
+          fallbacks: [{ model: 'claude-opus-4-8' }],
+        } as never)
+      : anthropic.messages.stream(params)
+  for await (const event of stream) {
+    if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
+      yield event.delta.text
+    }
+  }
+  const final = await stream.finalMessage()
+  if (final.stop_reason === 'refusal') yield "I can't help with that request."
+}
+
+async function* openaiDeltas(model: string, turns: ChatMessage[]): AsyncGenerator<string> {
+  const openai = new OpenAI()
+  const stream = await openai.chat.completions.create({
+    model,
+    max_completion_tokens: 2048,
+    stream: true,
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      ...turns.map((t) => ({ role: t.role, content: t.content })),
+    ],
+  })
+  for await (const chunk of stream) {
+    const delta = chunk.choices[0]?.delta?.content
+    if (delta) yield delta
+  }
+}
+
 export async function POST(req: NextRequest) {
-  if (!process.env.ANTHROPIC_API_KEY) {
-    return Response.json({ detail: 'Ask AI is not configured (ANTHROPIC_API_KEY is not set).' }, { status: 503 })
+  const provider = resolveProvider()
+  if (!provider) {
+    return Response.json(
+      { detail: 'Ask AI is not configured (set OPENAI_API_KEY or ANTHROPIC_API_KEY).' },
+      { status: 503 },
+    )
   }
 
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local'
@@ -145,54 +231,17 @@ export async function POST(req: NextRequest) {
 
   const pageContext = buildPageContext(body.path ?? null)
   const retrieval = buildRetrieval(history[history.length - 1].content)
-
-  // Cache-aware assembly: [system (cached)] -> [page context (cached, stable per
-  // page)] + first question -> ...history -> last question + volatile retrieval.
-  const messages: Anthropic.MessageParam[] = history.map((m, i) => {
-    const isFirst = i === 0
-    const isLast = i === history.length - 1
-    const blocks: Anthropic.TextBlockParam[] = []
-    if (isFirst && pageContext) {
-      blocks.push({ type: 'text', text: `<page_context>\n${pageContext}\n</page_context>`, cache_control: { type: 'ephemeral' } })
-    }
-    blocks.push({ type: 'text', text: m.content })
-    if (isLast && retrieval) {
-      blocks.push({ type: 'text', text: `<search_results>\n${retrieval}\n</search_results>` })
-    }
-    return { role: m.role, content: blocks }
-  })
-
-  const model = resolveModel()
-  const anthropic = new Anthropic()
-  const params = {
-    model,
-    max_tokens: 2048,
-    system: [{ type: 'text' as const, text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' as const } }],
-    messages,
-  }
-
-  const stream =
-    model === 'claude-fable-5'
-      ? anthropic.beta.messages.stream({
-          ...params,
-          betas: ['server-side-fallback-2026-06-01'],
-          fallbacks: [{ model: 'claude-opus-4-8' }],
-        } as never)
-      : anthropic.messages.stream(params)
+  const turns = assembleTurns(history, pageContext, retrieval)
+  const model = resolveModel(provider)
+  const deltas = provider === 'anthropic' ? anthropicDeltas(model, turns) : openaiDeltas(model, turns)
 
   const encoder = new TextEncoder()
   const readable = new ReadableStream({
     async start(controller) {
       const send = (payload: unknown) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`))
       try {
-        for await (const event of stream) {
-          if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
-            send({ text: event.delta.text })
-          }
-        }
-        const final = await stream.finalMessage()
-        if (final.stop_reason === 'refusal') {
-          send({ text: "I can't help with that request." })
+        for await (const text of deltas) {
+          send({ text })
         }
         send({ done: true })
       } catch (err) {
