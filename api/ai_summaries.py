@@ -1,20 +1,27 @@
 """AI summary generation for bills and legislators.
 
-Generates plain-language summaries via the Claude API and stores them in the
-ai_summaries table, keyed by (entity_type, entity_key). The input hash includes
-the model id, so switching models regenerates and lets you compare output
-side-by-side across runs; unchanged inputs on the same model are skipped.
+Generates plain-language summaries via an LLM provider (OpenAI or Anthropic)
+and stores them in the ai_summaries table, keyed by (entity_type, entity_key).
+The input hash includes the model id, so switching models regenerates and lets
+you compare output side-by-side across runs; unchanged inputs on the same
+model are skipped.
+
+Provider selection: AI_PROVIDER env (openai | anthropic), else auto-detected
+from which API key is set (ANTHROPIC_API_KEY wins if both are present).
 
 Model selection (easy swapping for output testing):
-    --model opus|sonnet|haiku|fable   or any full model id
-    AI_SUMMARY_MODEL env var          (default: claude-opus-4-8)
+    --model <alias or full model id>
+    AI_SUMMARY_MODEL env var
+    OpenAI aliases:    large -> gpt-5.1, mini -> gpt-5-mini, nano -> gpt-5-nano
+    Anthropic aliases: opus | sonnet | haiku | fable
+    Defaults: gpt-5.1 (openai), claude-opus-4-8 (anthropic)
 
 Usage:
     python -m api.ai_summaries --limit-bills 5 --limit-legislators 5
-    python -m api.ai_summaries --bill-numbers 6103,1217 --model sonnet
+    python -m api.ai_summaries --bill-numbers 6103,1217 --model mini
     python -m api.ai_summaries --limit-bills 5 --dry-run   # print prompts, no API calls
 
-Auth: reads ANTHROPIC_API_KEY from the environment.
+Auth: reads OPENAI_API_KEY / ANTHROPIC_API_KEY from the environment.
 """
 from __future__ import annotations
 
@@ -24,13 +31,29 @@ import os
 import sqlite3
 from datetime import datetime, timezone
 
-MODEL_ALIASES = {
+ANTHROPIC_ALIASES = {
     "opus": "claude-opus-4-8",
     "sonnet": "claude-sonnet-5",
     "haiku": "claude-haiku-4-5",
     "fable": "claude-fable-5",
 }
-DEFAULT_MODEL = os.environ.get("AI_SUMMARY_MODEL", "claude-opus-4-8")
+OPENAI_ALIASES = {
+    "large": "gpt-5.1",
+    "mini": "gpt-5-mini",
+    "nano": "gpt-5-nano",
+}
+DEFAULT_MODELS = {"openai": "gpt-5.1", "anthropic": "claude-opus-4-8"}
+
+
+def resolve_provider() -> str:
+    explicit = os.environ.get("AI_PROVIDER", "").strip().lower()
+    if explicit in ("openai", "anthropic"):
+        return explicit
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return "anthropic"
+    if os.environ.get("OPENAI_API_KEY"):
+        return "openai"
+    raise SystemExit("No API key found — set OPENAI_API_KEY or ANTHROPIC_API_KEY.")
 
 BILL_SYSTEM_PROMPT = """You write plain-language summaries of Washington State legislation for a public legislative tracker used by citizens, journalists, and legal professionals.
 
@@ -53,10 +76,11 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def resolve_model(name: str | None) -> str:
+def resolve_model(provider: str, name: str | None) -> str:
     if not name:
-        return DEFAULT_MODEL
-    return MODEL_ALIASES.get(name.lower().strip(), name.strip())
+        name = os.environ.get("AI_SUMMARY_MODEL") or DEFAULT_MODELS[provider]
+    aliases = ANTHROPIC_ALIASES if provider == "anthropic" else OPENAI_ALIASES
+    return aliases.get(name.lower().strip(), name.strip())
 
 
 def ensure_table(conn: sqlite3.Connection) -> None:
@@ -238,7 +262,7 @@ def _input_hash(model: str, input_text: str) -> str:
     return hashlib.sha256((model + "\x00" + input_text).encode("utf-8")).hexdigest()
 
 
-def _summarize(client, model: str, system_prompt: str, input_text: str) -> str | None:
+def _summarize_anthropic(client, model: str, system_prompt: str, input_text: str) -> str | None:
     kwargs = dict(
         model=model,
         max_tokens=1024,
@@ -261,9 +285,39 @@ def _summarize(client, model: str, system_prompt: str, input_text: str) -> str |
     return next((b.text for b in response.content if b.type == "text"), None)
 
 
+def _summarize_openai(client, model: str, system_prompt: str, input_text: str) -> str | None:
+    response = client.chat.completions.create(
+        model=model,
+        max_completion_tokens=2048,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": input_text},
+        ],
+    )
+    choice = response.choices[0]
+    if getattr(choice.message, "refusal", None):
+        return None
+    return choice.message.content
+
+
+def _summarize(provider: str, client, model: str, system_prompt: str, input_text: str) -> str | None:
+    if provider == "anthropic":
+        return _summarize_anthropic(client, model, system_prompt, input_text)
+    return _summarize_openai(client, model, system_prompt, input_text)
+
+
+def _make_client(provider: str):
+    if provider == "anthropic":
+        import anthropic
+        return anthropic.Anthropic()
+    from openai import OpenAI
+    return OpenAI()
+
+
 def generate_summaries(
     conn: sqlite3.Connection,
     *,
+    provider: str,
     model: str,
     biennium: str,
     bill_numbers: list[int],
@@ -272,10 +326,7 @@ def generate_summaries(
     dry_run: bool = False,
 ) -> dict:
     ensure_table(conn)
-    client = None
-    if not dry_run:
-        import anthropic
-        client = anthropic.Anthropic()
+    client = None if dry_run else _make_client(provider)
 
     stats = {"generated": 0, "skipped_unchanged": 0, "refused": 0, "missing": 0}
 
@@ -304,18 +355,18 @@ def generate_summaries(
             continue
 
         try:
-            summary = _summarize(client, model, system_prompt, input_text)
+            summary = _summarize(provider, client, model, system_prompt, input_text)
         except Exception as exc:
-            import anthropic
-            if isinstance(exc, anthropic.AuthenticationError):
-                raise SystemExit("Authentication failed — check ANTHROPIC_API_KEY.") from exc
-            if isinstance(exc, anthropic.BadRequestError) and "credit balance" in str(exc).lower():
+            msg = str(exc).lower()
+            name = type(exc).__name__
+            if name == "AuthenticationError":
+                raise SystemExit(f"Authentication failed — check your {provider.upper()} API key.") from exc
+            if "credit balance" in msg or "insufficient_quota" in msg or "exceeded your current quota" in msg:
                 raise SystemExit(
-                    "The API account has no credits. Add credits at "
-                    "console.anthropic.com -> Plans & Billing, then re-run."
+                    f"The {provider} account has no credits/quota. Fix billing, then re-run."
                 ) from exc
-            if isinstance(exc, anthropic.NotFoundError):
-                raise SystemExit(f"Unknown model id: {model}") from exc
+            if name == "NotFoundError" or "model_not_found" in msg:
+                raise SystemExit(f"Unknown model id for {provider}: {model}") from exc
             print(f"  [error] {entity_type} {entity_key}: {exc}")
             stats.setdefault("errors", 0)
             stats["errors"] += 1
@@ -373,7 +424,7 @@ def _default_legislators(conn: sqlite3.Connection, biennium: str, limit: int) ->
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate AI summaries for bills and legislators")
     parser.add_argument("--db", default="wa_leg.sqlite")
-    parser.add_argument("--model", default=None, help="opus|sonnet|haiku|fable or a full model id (default: claude-opus-4-8, or AI_SUMMARY_MODEL)")
+    parser.add_argument("--model", default=None, help="Model alias or full id (openai: large|mini|nano, default gpt-5.1; anthropic: opus|sonnet|haiku|fable, default claude-opus-4-8)")
     parser.add_argument("--biennium", default="2025-26")
     parser.add_argument("--limit-bills", type=int, default=0)
     parser.add_argument("--limit-legislators", type=int, default=0)
@@ -383,15 +434,16 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="Print prompts without calling the API")
     args = parser.parse_args()
 
-    model = resolve_model(args.model)
+    provider = resolve_provider()
+    model = resolve_model(provider, args.model)
     conn = sqlite3.connect(args.db, timeout=60)
     conn.row_factory = sqlite3.Row
     try:
         bills = [int(x) for x in args.bill_numbers.split(",")] if args.bill_numbers else _default_bills(conn, args.biennium, args.limit_bills)
         legs = [int(x) for x in args.legislator_ids.split(",")] if args.legislator_ids else _default_legislators(conn, args.biennium, args.limit_legislators)
-        print(f"Model: {model} | bills: {bills} | legislators: {legs}")
+        print(f"Provider: {provider} | Model: {model} | bills: {bills} | legislators: {legs}")
         stats = generate_summaries(
-            conn, model=model, biennium=args.biennium,
+            conn, provider=provider, model=model, biennium=args.biennium,
             bill_numbers=bills, legislator_ids=legs,
             force=args.force, dry_run=args.dry_run,
         )
