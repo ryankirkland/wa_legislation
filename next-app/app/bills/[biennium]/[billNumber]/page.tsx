@@ -9,6 +9,7 @@ import { deriveBillWorkflowTimeline } from '@/lib/bill-timeline'
 import { attributeChambers, extractEnactment, sortStatusEvents } from '@/lib/bill-chambers'
 import { TopicTagList } from '@/components/TopicTagList'
 import { BillIdDisplay } from '@/components/BillIdDisplay'
+import { LinkifiedSummary } from '@/components/LinkifiedSummary'
 
 type Props = { params: Promise<{ biennium: string; billNumber: string }> }
 
@@ -140,7 +141,7 @@ export default async function BillDetailPage({ params }: Props) {
         <h3>AI Summary</h3>
         {data.ai_summary_meta ? (
           <>
-            <p style={{ marginBottom: 6 }}>{data.ai_summary}</p>
+            <LinkifiedSummary text={data.ai_summary} biennium={data.biennium} />
             <p className="muted" style={{ fontSize: 11, marginBottom: 0 }}>
               AI-generated ({data.ai_summary_meta.model}, {data.ai_summary_meta.generated_at.slice(0, 10)}).
               May contain errors — refer to the official bill text below.
