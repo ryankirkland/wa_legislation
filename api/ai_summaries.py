@@ -55,21 +55,99 @@ def resolve_provider() -> str:
         return "openai"
     raise SystemExit("No API key found — set OPENAI_API_KEY or ANTHROPIC_API_KEY.")
 
-BILL_SYSTEM_PROMPT = """You write plain-language summaries of Washington State legislation for a public legislative tracker used by citizens, journalists, and legal professionals.
+BILL_SYSTEM_PROMPT = """You write plain-language summaries of Washington State legislation for a public legislative tracker used by ordinary citizens.
+
+Write exactly two paragraphs:
+
+Paragraph 1 — What it does and where it stands. Explain what the bill does in concrete, everyday terms, then where it stands (became law and when it takes effect, died in committee, awaiting a vote, etc.).
+
+Paragraph 2 — Votes and changes. Summarize how legislators voted (unanimous, lopsided, party-line, or split — name the vote counts) and how the bill changed on its way through (committee rewrites, floor amendments), using the version and amendment data provided.
 
 Rules:
-- 2 to 4 sentences. Start with what the bill does in concrete terms a non-expert understands.
-- Then state where it stands procedurally (e.g. became law with its effective date, died in committee, awaiting a floor vote).
+- Write for someone with zero knowledge of the legislative process. NO jargon: if you must use a procedural term (substitute, engrossed, striker, first reading, Rules Committee), immediately explain it in plain words — or better, just describe what happened in plain words instead.
 - Strictly neutral: describe, never evaluate. No opinions on whether the bill is good policy, no loaded adjectives.
 - Use only the provided data. If something is not in the data, do not speculate about it.
-- Refer to the bill as "the bill" or by its number; do not open with "This bill is about"."""
+- Refer to the bill by its number; do not open with "This bill is about"."""
 
-LEGISLATOR_SYSTEM_PROMPT = """You write plain-language profiles of Washington State legislators for a public legislative tracker used by citizens, journalists, and legal professionals.
+LEGISLATOR_SYSTEM_PROMPT = """You write plain-language profiles of Washington State legislators for a public legislative tracker used by ordinary citizens.
+
+Write three short paragraphs:
+
+Paragraph 1 — Who they are. Chamber, party, and district — always describe where the district is using the geographic description provided in the data (never just a district number), plus their committee assignments.
+
+Paragraph 2 — What they've introduced. Always state how many bills they introduced as prime sponsor and name the ones signed into law (up to five, by bill number and plain-English subject). Then describe the policy areas their bills concentrate in.
+
+Paragraph 3 — How they vote. Using the voting-pattern data provided, state plainly what kinds of legislation this legislator is likely to vote for and likely to vote against, citing the patterns (e.g. "voted yes on nearly all education bills but voted no on 50 of 192 fiscal bills"). Mention specific bills they voted against if provided. Ground every claim in the provided record.
 
 Rules:
-- 3 to 5 sentences. Cover: their role (chamber, district, party), the policy areas their sponsored bills concentrate in, notable legislative output (bills signed into law), and committee work.
-- Strictly neutral: describe their legislative record, never evaluate it. No praise, no criticism, no characterization of effectiveness.
-- Use only the provided data. Do not speculate about biography, motivations, or positions not evidenced by the bills listed."""
+- Write for someone with zero knowledge of the legislative process. No jargon.
+- Always write bill references in the exact format "HB 1234" or "SB 5678" so the app can link them.
+- Neutral in tone: report their record and its patterns factually; no praise, criticism, or characterization of effectiveness.
+- Use only the provided data. Do not speculate about biography or motivations. Do not add facts from outside the data, including first names not present in the data."""
+
+# Approximate geographic anchors for Washington's 49 legislative districts
+# (post-2022 boundaries). Passed to the model as data so district descriptions
+# come from this table, not from model world-knowledge.
+DISTRICT_REGIONS: dict[int, str] = {
+    1: "the Bothell and Kirkland area, spanning north King and south Snohomish counties",
+    2: "rural Pierce and Thurston counties, including Yelm and Graham",
+    3: "central Spokane",
+    4: "the Spokane Valley area",
+    5: "east King County, including Issaquah and Maple Valley",
+    6: "western Spokane County, including Cheney",
+    7: "northeast Washington, including Colville and the Canadian border counties",
+    8: "the Tri-Cities area, including Kennewick and Richland",
+    9: "southeast Washington's Palouse region, including Pullman",
+    10: "Whidbey and Camano Islands and parts of Skagit County",
+    11: "the Renton and Tukwila area in King County",
+    12: "the Wenatchee and Lake Chelan area in central Washington",
+    13: "central Washington, including Moses Lake and Ellensburg",
+    14: "the Yakima area",
+    15: "the lower Yakima Valley, including Sunnyside",
+    16: "southeast Washington, including Walla Walla and parts of Pasco",
+    17: "east Vancouver and east Clark County",
+    18: "north Clark County, including Battle Ground",
+    19: "southwest Washington, including Longview and Aberdeen",
+    20: "the Centralia and Chehalis area in southwest Washington",
+    21: "the Edmonds and Lynnwood area in Snohomish County",
+    22: "the Olympia area",
+    23: "north Kitsap County, including Bainbridge Island and Poulsbo",
+    24: "the Olympic Peninsula, including Port Angeles",
+    25: "the Puyallup area in Pierce County",
+    26: "the Gig Harbor and Port Orchard area, spanning Pierce and Kitsap counties",
+    27: "Tacoma",
+    28: "the Lakewood and University Place area in Pierce County",
+    29: "south Tacoma and Parkland",
+    30: "the Federal Way area",
+    31: "southeast King and east Pierce counties, including Enumclaw",
+    32: "the Shoreline area, spanning north King and south Snohomish counties",
+    33: "the SeaTac and Des Moines area in King County",
+    34: "West Seattle and Vashon Island",
+    35: "Mason County and the Shelton area",
+    36: "northwest Seattle, including Ballard",
+    37: "southeast Seattle",
+    38: "Everett",
+    39: "rural east Snohomish County, including Monroe and Arlington",
+    40: "the San Juan Islands, Anacortes, and south Bellingham",
+    41: "Mercer Island and south Bellevue",
+    42: "north Whatcom County, including Lynden and parts of Bellingham",
+    43: "central Seattle, including Capitol Hill and the University District",
+    44: "the Mill Creek and Snohomish area",
+    45: "the Kirkland and Woodinville area on the Eastside",
+    46: "northeast Seattle",
+    47: "the Kent and Covington area in King County",
+    48: "the Bellevue and Redmond area on the Eastside",
+    49: "west Vancouver in Clark County",
+}
+
+
+def describe_district(district: str | None) -> str:
+    try:
+        n = int(str(district).strip())
+    except (TypeError, ValueError):
+        return "n/a"
+    region = DISTRICT_REGIONS.get(n)
+    return f"District {n}, covering {region}" if region else f"District {n}"
 
 
 def now_iso() -> str:
@@ -155,6 +233,41 @@ def build_bill_input(conn: sqlite3.Connection, biennium: str, bill_number: int) 
         if any(m in (e["history_line"] or "").lower() for m in key_markers)
     ][:14]
 
+    # Party breakdown on final-passage floor votes (paragraph 2 material).
+    passage_votes = conn.execute(
+        """
+        SELECT rc.agency, rc.vote_date, rc.yea_count, rc.nay_count,
+          SUM(CASE WHEN l.party = 'D' AND LOWER(v.vote) = 'yea' THEN 1 ELSE 0 END) AS d_yea,
+          SUM(CASE WHEN l.party = 'D' AND LOWER(v.vote) = 'nay' THEN 1 ELSE 0 END) AS d_nay,
+          SUM(CASE WHEN l.party = 'R' AND LOWER(v.vote) = 'yea' THEN 1 ELSE 0 END) AS r_yea,
+          SUM(CASE WHEN l.party = 'R' AND LOWER(v.vote) = 'nay' THEN 1 ELSE 0 END) AS r_nay
+        FROM roll_calls rc
+        JOIN bills b ON b.biennium = rc.biennium AND b.bill_id = rc.bill_id
+        LEFT JOIN votes v ON v.roll_call_key = rc.roll_call_key
+        LEFT JOIN legislators l ON l.legislator_id = v.member_id AND l.biennium = rc.biennium
+        WHERE b.biennium = ? AND b.bill_number = ?
+          AND (LOWER(rc.motion) LIKE '%third reading%' OR LOWER(rc.motion) LIKE '%final passage%')
+        GROUP BY rc.roll_call_key
+        ORDER BY rc.vote_date
+        """,
+        (biennium, bill_number),
+    ).fetchall()
+    vote_lines = [
+        f"{v['agency']} floor vote ({v['vote_date']}): {v['yea_count']} yes / {v['nay_count']} no"
+        f" (Democrats {v['d_yea']}-{v['d_nay']}, Republicans {v['r_yea']}-{v['r_nay']})"
+        for v in passage_votes
+    ]
+
+    adopted_amendments = conn.execute(
+        """
+        SELECT a.sponsor_name, a.description
+        FROM amendments a
+        WHERE a.biennium = ? AND a.bill_number = ? AND UPPER(COALESCE(a.floor_action, '')) = 'ADOPTED'
+        LIMIT 8
+        """,
+        (biennium, bill_number),
+    ).fetchall()
+
     text_row = conn.execute(
         """
         SELECT tv.extracted_text
@@ -169,6 +282,7 @@ def build_bill_input(conn: sqlite3.Connection, biennium: str, bill_number: int) 
     text_excerpt = (text_row["extracted_text"][:2500] + "…") if text_row and len(text_row["extracted_text"]) > 2500 else (text_row["extracted_text"] if text_row else "")
 
     primary = [s["sponsor_name"] for s in sponsors if s["is_primary"]]
+    version_ids = [v["bill_id"] for v in variants]
     parts = [
         f"Bill: {base['bill_id']} ({biennium} biennium, Washington State)",
         f"Short title: {base['short_description'] or 'n/a'}",
@@ -178,6 +292,13 @@ def build_bill_input(conn: sqlite3.Connection, biennium: str, bill_number: int) 
         f"Prime sponsor(s): {', '.join(primary) or 'n/a'}; {len(sponsors) - len(primary)} co-sponsors listed",
         "Key procedural history:",
         *(f"  - {e}" for e in key_events),
+        "Floor votes with party breakdown:",
+        *(f"  - {v}" for v in (vote_lines or ["  (no floor votes recorded)"])),
+        f"Versions of this bill: {', '.join(version_ids)}",
+        "  (Version prefix legend: S = substitute, a committee rewrite of the bill; 2S/3S = second/third rewrite; E = engrossed, meaning it was amended on the chamber floor.)",
+        f"Floor amendments adopted: {len(adopted_amendments)}"
+        + (" — " + "; ".join(f"{a['sponsor_name']}: {a['description']}" for a in adopted_amendments if a["description"]) if adopted_amendments else ""),
+        "  (Amendment note: a 'Striker' replaces the entire text of the bill with a new version.)",
     ]
     if text_excerpt:
         parts.append(f"Bill text excerpt (latest version):\n{text_excerpt}")
@@ -235,6 +356,45 @@ def build_legislator_input(conn: sqlite3.Connection, legislator_id: int, bienniu
     ).fetchall()
     vote_line = ", ".join(f"{r['vote']}: {r['n']}" for r in votes) or "n/a"
 
+    # Voting patterns by topic on final-passage floor votes — the grounding for
+    # "likely to vote for / against" statements.
+    topic_votes = conn.execute(
+        """
+        SELECT vt.topic,
+          SUM(CASE WHEN LOWER(v.vote) = 'yea' THEN 1 ELSE 0 END) AS yea,
+          SUM(CASE WHEN LOWER(v.vote) = 'nay' THEN 1 ELSE 0 END) AS nay
+        FROM votes v
+        JOIN roll_calls rc ON rc.roll_call_key = v.roll_call_key
+        JOIN bills b ON b.biennium = rc.biennium AND b.bill_id = rc.bill_id
+        JOIN v_bill_topics vt ON vt.biennium = b.biennium AND vt.bill_number = b.bill_number
+        WHERE v.member_id = ? AND rc.biennium = ?
+          AND (LOWER(rc.motion) LIKE '%third reading%' OR LOWER(rc.motion) LIKE '%final passage%')
+        GROUP BY vt.topic HAVING (yea + nay) >= 5
+        ORDER BY CAST(nay AS REAL) / (yea + nay) DESC
+        """,
+        (legislator_id, biennium),
+    ).fetchall()
+    topic_lines = [
+        f"  - {t['topic']}: voted yes {t['yea']} times, no {t['nay']} times"
+        for t in topic_votes
+    ]
+
+    # Specific bills they voted against on final passage (the strongest signal
+    # of what they oppose).
+    nay_bills = conn.execute(
+        """
+        SELECT DISTINCT b.bill_number, MIN(b.bill_id) AS bill_id, MAX(b.short_description) AS descr
+        FROM votes v
+        JOIN roll_calls rc ON rc.roll_call_key = v.roll_call_key
+        JOIN bills b ON b.biennium = rc.biennium AND b.bill_id = rc.bill_id
+        WHERE v.member_id = ? AND rc.biennium = ? AND LOWER(v.vote) = 'nay'
+          AND (LOWER(rc.motion) LIKE '%third reading%' OR LOWER(rc.motion) LIKE '%final passage%')
+        GROUP BY b.bill_number ORDER BY b.bill_number LIMIT 12
+        """,
+        (legislator_id, biennium),
+    ).fetchall()
+    nay_lines = [f"  - {b['bill_id']}: {b['descr']}" for b in nay_bills]
+
     prior = conn.execute(
         "SELECT COUNT(*) FROM legislators WHERE legislator_id = ? AND biennium < ?",
         (legislator_id, biennium),
@@ -246,13 +406,18 @@ def build_legislator_input(conn: sqlite3.Connection, legislator_id: int, bienniu
     ]
     return "\n".join([
         f"Legislator: {prof['long_name']} ({prof['first_name']} {prof['last_name']})",
-        f"Chamber: {prof['agency']}; Party: {prof['party']}; District: {prof['district']}; Biennium: {biennium}",
+        f"Chamber: {prof['agency']}; Party: {prof['party']}; Biennium: {biennium}",
+        f"District: {describe_district(prof['district'])}",
         f"Present in prior biennia in this dataset: {'yes' if prior else 'no (data suggests first term, but do not assert seniority beyond the data)'}",
         f"Committee memberships: {', '.join(committees) or 'n/a'}",
         f"Prime-sponsored bills ({len(prime_bills)} shown):",
         *bill_lines,
         f"Co-sponsored bills (secondary sponsor): {co_count}",
         f"Floor votes cast: {vote_line}",
+        "Final-passage voting record by topic (sorted by highest share of 'no' votes):",
+        *(topic_lines or ["  n/a"]),
+        "Bills they voted AGAINST on final passage:",
+        *(nay_lines or ["  (none)"]),
     ])
 
 

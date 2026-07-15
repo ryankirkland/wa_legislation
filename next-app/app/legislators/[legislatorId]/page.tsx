@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { FollowButton } from '@/components/FollowButton'
 import { LegislatorVoteActivityTable } from '@/components/LegislatorVoteActivityTable'
 import { AiSummaryPlaceholder } from '@/components/AiSummaryPlaceholder'
+import { LinkifiedSummary } from '@/components/LinkifiedSummary'
 
 type Props = { params: Promise<{ legislatorId: string }> }
 
@@ -194,7 +195,7 @@ export default async function LegislatorDetailPage({ params }: Props) {
         {data.ai_summary && data.ai_summary_meta ? (
           <div className="card">
             <h3>AI Summary</h3>
-            <p style={{ marginBottom: 6 }}>{data.ai_summary}</p>
+            <LinkifiedSummary text={data.ai_summary} biennium={data.profile.biennium ?? '2025-26'} />
             <p className="muted" style={{ fontSize: 11, marginBottom: 0 }}>
               AI-generated ({data.ai_summary_meta.model}, {data.ai_summary_meta.generated_at.slice(0, 10)}).
               Describes the legislative record only; may contain errors.
