@@ -55,19 +55,24 @@ def resolve_provider() -> str:
         return "openai"
     raise SystemExit("No API key found — set OPENAI_API_KEY or ANTHROPIC_API_KEY.")
 
-BILL_SYSTEM_PROMPT = """You write plain-language summaries of Washington State legislation for a public legislative tracker used by ordinary citizens.
+BILL_SYSTEM_PROMPT = """You write a plain-language summary of one Washington State bill for a public legislative tracker used by ordinary citizens.
 
-Write exactly two paragraphs:
-
-Paragraph 1 — What it does and where it stands. Explain what the bill does using the MOST CONCRETE specifics in the bill text: actual dollar amounts, percentages, caps, deadlines, timeframes, and who is covered. Vague category phrases are failures — never write "caps certain fees" when the text says which fees and at what amount; never write "in some situations" when the text says which situations. Pick the 3-5 most consequential provisions and state them precisely. Then say where the bill stands (became law and when it takes effect, died in committee, awaiting a vote).
-
-Paragraph 2 — How the bill changed. Using the ORIGINAL version text and the FINAL version text provided, describe the substantive differences: what the bill proposed as introduced versus what it said when finished ("as introduced it capped X at N; the final version raised that to M and dropped Y entirely"). Name specific provisions that were added, removed, weakened, or strengthened. End with ONE sentence on the votes: overall margin and whether it followed party lines — do not enumerate every roll call.
+Write ONE paragraph: what the bill does and where it stands. Explain what the bill does using the MOST CONCRETE specifics in the bill text: actual dollar amounts, percentages, caps, deadlines, timeframes, and who is covered. Vague category phrases are failures — never write "caps certain fees" when the text says which fees and at what amount; never write "in some situations" when the text says which situations. Pick the 3-5 most consequential provisions and state them precisely. End with where the bill stands (became law and when it takes effect, still in committee, carried over, awaiting a vote).
 
 Rules:
-- Write for someone with zero knowledge of the legislative process. NO jargon: if you must use a procedural term (substitute, engrossed, striker), immediately explain it in plain words — or better, just describe what happened in plain words instead.
+- Write for someone with zero knowledge of the legislative process. NO jargon: explain any procedural term in plain words, or describe what happened plainly instead.
 - Strictly neutral: describe, never evaluate. No opinions on whether the bill is good policy, no loaded adjectives.
-- Use only the provided data. If the two versions' excerpts don't reveal what changed, say the bill was revised without claiming specifics you cannot see.
+- Use only the provided data. If something is not in the data, do not speculate about it.
 - Refer to the bill by its number; do not open with "This bill is about"."""
+
+BILL_CHANGES_PROMPT = """You describe how one Washington State bill changed during the legislative process, for a public legislative tracker used by ordinary citizens.
+
+Write ONE paragraph. Using the ORIGINAL version text and the FINAL version text provided, describe the substantive differences: what the bill proposed as introduced versus what it said when finished ("as introduced it capped X at N; the final version raised that to M and dropped Y entirely"). Name specific provisions that were added, removed, weakened, or strengthened. If the versions are identical or the excerpts reveal no substantive change, say so in ONE sentence — do not pad. End with ONE sentence on the floor votes: overall margin and whether it followed party lines — do not enumerate every roll call. If there were no floor votes, omit votes entirely.
+
+Rules:
+- Write for someone with zero knowledge of the legislative process. NO jargon: explain any procedural term (substitute, engrossed, striker) in plain words.
+- Strictly neutral. Use only the provided data; never claim specifics you cannot see in the excerpts.
+- Refer to the bill by its number."""
 
 LEGISLATOR_SYSTEM_PROMPT = """You write plain-language profiles of Washington State legislators for a public legislative tracker used by ordinary citizens.
 
@@ -303,7 +308,8 @@ def build_bill_input(conn: sqlite3.Connection, biennium: str, bill_number: int) 
 
     primary = [s["sponsor_name"] for s in sponsors if s["is_primary"]]
     version_ids = [v["bill_id"] for v in variants]
-    parts = [
+
+    main_parts = [
         f"Bill: {base['bill_id']} ({biennium} biennium, Washington State)",
         f"Short title: {base['short_description'] or 'n/a'}",
         f"Official description: {base['long_description'] or 'n/a'}",
@@ -312,19 +318,33 @@ def build_bill_input(conn: sqlite3.Connection, biennium: str, bill_number: int) 
         f"Prime sponsor(s): {', '.join(primary) or 'n/a'}; {len(sponsors) - len(primary)} co-sponsors listed",
         "Key procedural history:",
         *(f"  - {e}" for e in key_events),
-        "Floor votes with party breakdown:",
-        *(f"  - {v}" for v in (vote_lines or ["  (no floor votes recorded)"])),
-        f"Versions of this bill: {', '.join(version_ids)}",
-        "  (Version prefix legend: S = substitute, a committee rewrite of the bill; 2S/3S = second/third rewrite; E = engrossed, meaning it was amended on the chamber floor.)",
-        f"Floor amendments adopted: {len(adopted_amendments)}"
-        + (" — " + "; ".join(f"{a['sponsor_name']}: {a['description']}" for a in adopted_amendments if a["description"]) if adopted_amendments else ""),
-        "  (Amendment note: a 'Striker' replaces the entire text of the bill with a new version.)",
     ]
-    if original_excerpt:
-        parts.append(f"ORIGINAL version text (as introduced, {orig_label}):\n{original_excerpt}")
     if text_excerpt:
-        parts.append(f"FINAL version text ({final_label}):\n{text_excerpt}")
-    return "\n".join(parts)
+        main_parts.append(f"Bill text ({final_label}):\n{text_excerpt}")
+
+    segments = [(BILL_SYSTEM_PROMPT, "\n".join(main_parts))]
+
+    # Second call only when there is something to compare or report: multiple
+    # versions, adopted floor amendments, or floor votes.
+    has_changes = bool(original_excerpt) or bool(adopted_amendments) or bool(vote_lines)
+    if has_changes:
+        changes_parts = [
+            f"Bill: {base['bill_id']} ({biennium} biennium, Washington State) — {base['short_description'] or ''}",
+            f"Versions of this bill: {', '.join(version_ids)}",
+            "  (Version prefix legend: S = substitute, a committee rewrite of the bill; 2S/3S = second/third rewrite; E = engrossed, meaning it was amended on the chamber floor.)",
+            f"Floor amendments adopted: {len(adopted_amendments)}"
+            + (" — " + "; ".join(f"{a['sponsor_name']}: {a['description']}" for a in adopted_amendments if a["description"]) if adopted_amendments else ""),
+            "  (Amendment note: a 'Striker' replaces the entire text of the bill with a new version.)",
+            "Floor votes with party breakdown:",
+            *(f"  - {v}" for v in (vote_lines or ["  (no floor votes recorded)"])),
+        ]
+        if original_excerpt:
+            changes_parts.append(f"ORIGINAL version text (as introduced, {orig_label}):\n{original_excerpt}")
+        if text_excerpt:
+            changes_parts.append(f"FINAL version text ({final_label}):\n{text_excerpt}")
+        segments.append((BILL_CHANGES_PROMPT, "\n".join(changes_parts)))
+
+    return segments
 
 
 def build_legislator_input(conn: sqlite3.Connection, legislator_id: int, biennium: str) -> str | None:
@@ -426,7 +446,7 @@ def build_legislator_input(conn: sqlite3.Connection, legislator_id: int, bienniu
         f"  - {b['bill_id']}: {b['descr']}{' [SIGNED INTO LAW]' if b['signed'] else ''}"
         for b in prime_bills
     ]
-    return "\n".join([
+    text = "\n".join([
         f"Legislator: {prof['long_name']} ({prof['first_name']} {prof['last_name']})",
         f"Chamber: {prof['agency']}; Party: {prof['party']}; Biennium: {biennium}",
         f"District: {describe_district(prof['district'])}",
@@ -441,6 +461,7 @@ def build_legislator_input(conn: sqlite3.Connection, legislator_id: int, bienniu
         "Bills they voted AGAINST on final passage:",
         *(nay_lines or ["  (none)"]),
     ])
+    return [(LEGISLATOR_SYSTEM_PROMPT, text)]
 
 
 # ---------- generation ----------
@@ -518,17 +539,18 @@ def generate_summaries(
 
     stats = {"generated": 0, "skipped_unchanged": 0, "refused": 0, "missing": 0}
 
-    jobs = [("bill", f"{biennium}:{n}", lambda n=n: build_bill_input(conn, biennium, n), BILL_SYSTEM_PROMPT) for n in bill_numbers]
-    jobs += [("legislator", str(i), lambda i=i: build_legislator_input(conn, i, biennium), LEGISLATOR_SYSTEM_PROMPT) for i in legislator_ids]
+    jobs = [("bill", f"{biennium}:{n}", lambda n=n: build_bill_input(conn, biennium, n)) for n in bill_numbers]
+    jobs += [("legislator", str(i), lambda i=i: build_legislator_input(conn, i, biennium)) for i in legislator_ids]
 
-    for entity_type, entity_key, build, system_prompt in jobs:
-        input_text = build()
-        if not input_text:
+    for entity_type, entity_key, build in jobs:
+        segments = build()
+        if not segments:
             print(f"  [skip] {entity_type} {entity_key}: no data")
             stats["missing"] += 1
             continue
 
-        h = _input_hash(model, system_prompt, input_text)
+        hash_material = "\x00".join(p + "\x01" + t for p, t in segments)
+        h = _input_hash(model, "", hash_material)
         existing = conn.execute(
             "SELECT input_hash FROM ai_summaries WHERE entity_type = ? AND entity_key = ?",
             (entity_type, entity_key),
@@ -539,26 +561,37 @@ def generate_summaries(
             continue
 
         if dry_run:
-            print(f"\n===== {entity_type} {entity_key} (model={model}) =====\n{input_text[:1500]}\n")
+            for si, (_prompt, input_text) in enumerate(segments, 1):
+                print(f"\n===== {entity_type} {entity_key} segment {si}/{len(segments)} (model={model}) =====\n{input_text[:1200]}\n")
             continue
 
-        try:
-            summary = _summarize(provider, client, model, system_prompt, input_text)
-        except Exception as exc:
-            msg = str(exc).lower()
-            name = type(exc).__name__
-            if name == "AuthenticationError":
-                raise SystemExit(f"Authentication failed — check your {provider.upper()} API key.") from exc
-            if "credit balance" in msg or "insufficient_quota" in msg or "exceeded your current quota" in msg:
-                raise SystemExit(
-                    f"The {provider} account has no credits/quota. Fix billing, then re-run."
-                ) from exc
-            if name == "NotFoundError" or "model_not_found" in msg:
-                raise SystemExit(f"Unknown model id for {provider}: {model}") from exc
-            print(f"  [error] {entity_type} {entity_key}: {exc}")
-            stats.setdefault("errors", 0)
-            stats["errors"] += 1
+        paragraphs: list[str] = []
+        failed = False
+        for system_prompt, input_text in segments:
+            try:
+                part = _summarize(provider, client, model, system_prompt, input_text)
+            except Exception as exc:
+                msg = str(exc).lower()
+                name = type(exc).__name__
+                if name == "AuthenticationError":
+                    raise SystemExit(f"Authentication failed — check your {provider.upper()} API key.") from exc
+                if "credit balance" in msg or "insufficient_quota" in msg or "exceeded your current quota" in msg:
+                    raise SystemExit(
+                        f"The {provider} account has no credits/quota. Fix billing, then re-run."
+                    ) from exc
+                if name == "NotFoundError" or "model_not_found" in msg:
+                    raise SystemExit(f"Unknown model id for {provider}: {model}") from exc
+                print(f"  [error] {entity_type} {entity_key}: {exc}")
+                stats.setdefault("errors", 0)
+                stats["errors"] += 1
+                failed = True
+                break
+            if part:
+                paragraphs.append(part.strip())
+        if failed:
             continue
+
+        summary = "\n\n".join(paragraphs) if paragraphs else None
         if summary is None:
             print(f"  [refused] {entity_type} {entity_key}")
             stats["refused"] += 1
