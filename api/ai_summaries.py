@@ -59,14 +59,14 @@ BILL_SYSTEM_PROMPT = """You write plain-language summaries of Washington State l
 
 Write exactly two paragraphs:
 
-Paragraph 1 — What it does and where it stands. Explain what the bill does in concrete, everyday terms, then where it stands (became law and when it takes effect, died in committee, awaiting a vote, etc.).
+Paragraph 1 — What it does and where it stands. Explain what the bill does using the MOST CONCRETE specifics in the bill text: actual dollar amounts, percentages, caps, deadlines, timeframes, and who is covered. Vague category phrases are failures — never write "caps certain fees" when the text says which fees and at what amount; never write "in some situations" when the text says which situations. Pick the 3-5 most consequential provisions and state them precisely. Then say where the bill stands (became law and when it takes effect, died in committee, awaiting a vote).
 
-Paragraph 2 — Votes and changes. Summarize how legislators voted (unanimous, lopsided, party-line, or split — name the vote counts) and how the bill changed on its way through (committee rewrites, floor amendments), using the version and amendment data provided.
+Paragraph 2 — How the bill changed. Using the ORIGINAL version text and the FINAL version text provided, describe the substantive differences: what the bill proposed as introduced versus what it said when finished ("as introduced it capped X at N; the final version raised that to M and dropped Y entirely"). Name specific provisions that were added, removed, weakened, or strengthened. End with ONE sentence on the votes: overall margin and whether it followed party lines — do not enumerate every roll call.
 
 Rules:
-- Write for someone with zero knowledge of the legislative process. NO jargon: if you must use a procedural term (substitute, engrossed, striker, first reading, Rules Committee), immediately explain it in plain words — or better, just describe what happened in plain words instead.
+- Write for someone with zero knowledge of the legislative process. NO jargon: if you must use a procedural term (substitute, engrossed, striker), immediately explain it in plain words — or better, just describe what happened in plain words instead.
 - Strictly neutral: describe, never evaluate. No opinions on whether the bill is good policy, no loaded adjectives.
-- Use only the provided data. If something is not in the data, do not speculate about it.
+- Use only the provided data. If the two versions' excerpts don't reveal what changed, say the bill was revised without claiming specifics you cannot see.
 - Refer to the bill by its number; do not open with "This bill is about"."""
 
 LEGISLATOR_SYSTEM_PROMPT = """You write plain-language profiles of Washington State legislators for a public legislative tracker used by ordinary citizens.
@@ -268,18 +268,38 @@ def build_bill_input(conn: sqlite3.Connection, biennium: str, bill_number: int) 
         (biennium, bill_number),
     ).fetchall()
 
-    text_row = conn.execute(
-        """
-        SELECT tv.extracted_text
-        FROM bill_text_versions tv
-        JOIN bills b ON b.biennium = tv.biennium AND b.bill_id = tv.bill_id
-        WHERE b.biennium = ? AND b.bill_number = ? AND tv.source_type = 'document'
-          AND tv.extracted_text IS NOT NULL
-        ORDER BY LENGTH(tv.source_label) DESC, tv.source_label DESC LIMIT 1
-        """,
-        (biennium, bill_number),
-    ).fetchone()
-    text_excerpt = (text_row["extracted_text"][:2500] + "…") if text_row and len(text_row["extracted_text"]) > 2500 else (text_row["extracted_text"] if text_row else "")
+    def _version_text(order: str) -> tuple[str, str]:
+        row = conn.execute(
+            f"""
+            SELECT tv.source_label, tv.extracted_text
+            FROM bill_text_versions tv
+            JOIN bills b ON b.biennium = tv.biennium AND b.bill_id = tv.bill_id
+            WHERE b.biennium = ? AND b.bill_number = ? AND tv.source_type = 'document'
+              AND tv.extracted_text IS NOT NULL
+            ORDER BY LENGTH(tv.source_label) {order}, tv.source_label {order} LIMIT 1
+            """,
+            (biennium, bill_number),
+        ).fetchone()
+        return (row["source_label"], row["extracted_text"]) if row else ("", "")
+
+    def _substantive_excerpt(text: str, chars: int) -> str:
+        # Skip the certification block AND the "AN ACT Relating to..." title
+        # (which can enumerate amended statutes for pages) — the operative
+        # sections start at the enacting clause.
+        start = text.find("BE IT ENACTED")
+        if start < 0:
+            start = text.find("AN ACT")
+        body = text[start:] if start >= 0 else text
+        return body[:chars] + ("…" if len(body) > chars else "")
+
+    final_label, final_text = _version_text("DESC")
+    orig_label, orig_text = _version_text("ASC")
+    text_excerpt = _substantive_excerpt(final_text, 5000) if final_text else ""
+    original_excerpt = (
+        _substantive_excerpt(orig_text, 5000)
+        if orig_text and orig_label != final_label
+        else ""
+    )
 
     primary = [s["sponsor_name"] for s in sponsors if s["is_primary"]]
     version_ids = [v["bill_id"] for v in variants]
@@ -300,8 +320,10 @@ def build_bill_input(conn: sqlite3.Connection, biennium: str, bill_number: int) 
         + (" — " + "; ".join(f"{a['sponsor_name']}: {a['description']}" for a in adopted_amendments if a["description"]) if adopted_amendments else ""),
         "  (Amendment note: a 'Striker' replaces the entire text of the bill with a new version.)",
     ]
+    if original_excerpt:
+        parts.append(f"ORIGINAL version text (as introduced, {orig_label}):\n{original_excerpt}")
     if text_excerpt:
-        parts.append(f"Bill text excerpt (latest version):\n{text_excerpt}")
+        parts.append(f"FINAL version text ({final_label}):\n{text_excerpt}")
     return "\n".join(parts)
 
 
@@ -423,8 +445,9 @@ def build_legislator_input(conn: sqlite3.Connection, legislator_id: int, bienniu
 
 # ---------- generation ----------
 
-def _input_hash(model: str, input_text: str) -> str:
-    return hashlib.sha256((model + "\x00" + input_text).encode("utf-8")).hexdigest()
+def _input_hash(model: str, system_prompt: str, input_text: str) -> str:
+    # Prompt is part of the hash so prompt iterations regenerate automatically.
+    return hashlib.sha256((model + "\x00" + system_prompt + "\x00" + input_text).encode("utf-8")).hexdigest()
 
 
 def _summarize_anthropic(client, model: str, system_prompt: str, input_text: str) -> str | None:
@@ -505,7 +528,7 @@ def generate_summaries(
             stats["missing"] += 1
             continue
 
-        h = _input_hash(model, input_text)
+        h = _input_hash(model, system_prompt, input_text)
         existing = conn.execute(
             "SELECT input_hash FROM ai_summaries WHERE entity_type = ? AND entity_key = ?",
             (entity_type, entity_key),
