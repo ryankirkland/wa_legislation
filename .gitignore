@@ -53,3 +53,7 @@ backfill_*.log
 # Bronze layer (raw API payloads)
 wa_leg_raw.sqlite
 wa_leg_raw.sqlite-*
+
+# Sample DB WAL side-files
+wa_leg_sample.sqlite-shm
+wa_leg_sample.sqlite-wal
