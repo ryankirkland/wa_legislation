@@ -6,7 +6,6 @@ import { SideBySideDiff } from '@/components/SideBySideDiff'
 
 type BillDetailTextPayload = {
   text_assets_loaded: boolean
-  ai_summary: string
   version_diffs: any[]
   amendment_diffs: any[]
   text_versions: any[]
@@ -162,7 +161,11 @@ export function BillTextDiffPanel({
         </p>
       ) : (
         <>
-          <p className="muted">{payload.ai_summary}</p>
+          <p className="muted">
+            {payload.text_assets_loaded
+              ? 'Text and diff artifacts loaded from pipeline-generated SQLite tables.'
+              : 'No text/diff artifacts found yet for this bill. Run the text pipeline to precompute them.'}
+          </p>
 
           <div className="card" style={{ marginTop: 10, padding: 12 }}>
             <h3>Amendments</h3>
