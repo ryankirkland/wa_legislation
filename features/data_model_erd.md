@@ -1,228 +1,146 @@
-# Database Tables + Relationships (Current + Planned)
+# Data Model ERD
 
-Legend:
-- Existing tables are marked `(current)`.
-- New tables are marked `(planned)`.
+Current schema (2026-07): 26 tables + 4 views + FTS index in `wa_leg.sqlite`,
+plus `raw_payloads` in the separate bronze database `wa_leg_raw.sqlite`.
 
-## Mermaid ERD
+Identity model: `bills` rows are **variants** keyed by `(biennium, bill_id)`
+(e.g. HB 1217, SHB 1217, 2SHB 1217 are three rows). Lists, search, and
+summaries roll variants up to a **family** keyed by `(biennium, bill_number)`.
+
 ```mermaid
 erDiagram
-    BILLS {
+    bills ||--o{ bill_status_events : "biennium + bill_id"
+    bills ||--o| bill_status_current : "latest status"
+    bills ||--o{ bill_outcomes : "signed / vetoed"
+    bills ||--o{ bill_categories : "recap referrals (topics feed)"
+    bills ||--o{ sponsors : ""
+    bills ||--o{ documents : ""
+    bills ||--o{ amendments : ""
+    bills ||--o{ bill_text_versions : "extracted text"
+    bills ||--o{ bill_text_diffs : "version diffs"
+    bills ||--o{ roll_calls : ""
+    roll_calls ||--o{ votes : ""
+    legislators ||--o{ votes : "member_id"
+    legislators ||--o{ sponsors : "sponsor_id"
+    legislators ||--o{ committee_memberships : ""
+    committees ||--o{ committee_memberships : ""
+    committees ||--o{ committee_meeting_committees : ""
+    committee_meetings ||--o{ committee_meeting_committees : ""
+    committee_meetings ||--o{ committee_meeting_items : "agenda"
+    bills ||--o{ committee_meeting_items : "by bill_number"
+    app_users ||--o{ app_sessions : ""
+    app_users ||--o{ app_follows : ""
+    app_users ||--o{ user_notifications : "outbox"
+
+    bills {
         string biennium PK
         string bill_id PK
-        int bill_number
+        int bill_number "family key"
         string short_description
-        string introduced_date
-        int active
+        string long_description
+        string legal_title
+        date introduced_date
+        bool active
     }
-
-    BILL_STATUS_CURRENT {
-        string biennium PK
-        string bill_id PK
-        string action_date
-        string status
-        string history_line
-    }
-
-    BILL_STATUS_EVENTS {
+    bill_status_events {
         string event_key PK
-        string biennium
-        string bill_id
-        string action_date
-        string status
+        date action_date
         string history_line
+        string status_chamber "often null"
     }
-
-    SPONSORS {
+    legislators {
+        int legislator_id PK
         string biennium PK
-        string bill_id PK
-        int sponsor_id PK
-        string sponsor_name
-        string sponsor_entity_type
-        string sponsor_type
-        int is_primary
+        string party
+        string district
+        string phone
+        string email
     }
-
-    AMENDMENTS {
-        string amendment_key PK
-        string biennium
-        string bill_id
-        int bill_number
-        string bill_id_inner
-        string floor_action_date
-    }
-
-    ROLL_CALLS {
+    roll_calls {
         string roll_call_key PK
-        string biennium
-        string bill_id
-        string vote_date
+        string agency
         string motion
         int yea_count
         int nay_count
     }
-
-    VOTES {
+    votes {
         string roll_call_key PK
         int member_id PK
-        string name
         string vote
     }
-
-    DOCUMENTS {
-        string doc_key PK
-        string biennium
-        string bill_id
-        string document_class
-        string name
-        string htm_url
-        string pdf_url
-    }
-
-    INGEST_ISSUES {
-        int issue_id PK
-        string created_at
-        string stage
-        string biennium
-        string bill_id
-        string message
-    }
-
-    LEGISLATORS {
-        int legislator_id PK
-        string biennium
-        string agency
-        string party
-        string district
-        string email
-        string phone
-        string first_name
-        string last_name
-        string long_name
-    }
-
-    COMMITTEES {
+    committees {
         int committee_id PK
-        string biennium
         string agency
         string name
-        string long_name
-        string acronym
-        string phone
-        int is_active
     }
-
-    COMMITTEE_MEMBERSHIPS {
-        int committee_id PK
-        int legislator_id PK
-        string biennium PK
-        string role
-        string party
-        string district
-        int is_active
-    }
-
-    COMMITTEE_MEETINGS {
+    committee_meetings {
         int agenda_id PK
-        string agency
-        string meeting_date
-        int cancelled
-        string revised_date
-        string committee_type
-        string room
-        string building
-        string city
-        string state
+        datetime meeting_date
+        bool cancelled
     }
-
-    COMMITTEE_MEETING_COMMITTEES {
-        int agenda_id PK
-        int committee_id PK
-    }
-
-    COMMITTEE_MEETING_ITEMS {
-        int agenda_id PK
-        string bill_id PK
+    committee_meeting_items {
+        string item_key PK
+        int agenda_id FK
+        int bill_number "null for work sessions"
         string hearing_type
-        string hearing_type_description
     }
-
-    BILL_OUTCOMES {
-        string outcome_key PK
-        string biennium
-        string bill_id
-        int bill_number
-        string outcome_type
-        string outcome_date
-        string source_endpoint
-        string source_detail
+    sponsors {
+        string biennium PK
+        string bill_id PK
+        int sponsor_id PK
+        bool is_primary
+        string sponsor_entity_type
     }
-
-    BILL_CATEGORIES {
-        string category_key PK
-        string biennium
-        int bill_number
-        string bill_id
-        string action_date
-        string category
-        string history_text
-        string agency
+    app_users {
+        int user_id PK
+        string email
+        string password_hash
     }
-
-    INGEST_RUNS {
-        string run_id PK
-        string started_at
-        string finished_at
-        string status
-        string mode
+    app_follows {
+        int user_id PK
+        string entity_type PK
+        string entity_key PK
     }
-
-    INGEST_WATERMARKS {
-        string source_name PK
-        string watermark_value
-        string updated_at
+    user_notifications {
+        int notification_id PK
+        int user_id FK
+        string event_summary
+        string read_at
+        string sent_at "email phase 2"
     }
-
-    BILLS ||--|| BILL_STATUS_CURRENT : has
-    BILLS ||--o{ BILL_STATUS_EVENTS : has
-    BILLS ||--o{ SPONSORS : has
-    BILLS ||--o{ AMENDMENTS : has
-    BILLS ||--o{ ROLL_CALLS : has
-    ROLL_CALLS ||--o{ VOTES : has
-    BILLS ||--o{ DOCUMENTS : has
-    BILLS ||--o{ BILL_OUTCOMES : has
-    BILLS ||--o{ BILL_CATEGORIES : has
-
-    LEGISLATORS ||--o{ SPONSORS : sponsors
-    LEGISLATORS ||--o{ VOTES : casts
-    LEGISLATORS ||--o{ COMMITTEE_MEMBERSHIPS : serves_on
-
-    COMMITTEES ||--o{ COMMITTEE_MEMBERSHIPS : includes
-    COMMITTEE_MEETINGS ||--o{ COMMITTEE_MEETING_COMMITTEES : maps
-    COMMITTEES ||--o{ COMMITTEE_MEETING_COMMITTEES : appears_in
-    COMMITTEE_MEETINGS ||--o{ COMMITTEE_MEETING_ITEMS : has
-    BILLS ||--o{ COMMITTEE_MEETING_ITEMS : discussed_in
+    ai_summaries {
+        string entity_type PK
+        string entity_key PK
+        string summary
+        string model
+        string input_hash "includes model"
+    }
 ```
 
-## Current Tables (already in DB)
-- `bills`
-- `bill_status_current`
-- `bill_status_events`
-- `sponsors`
-- `amendments`
-- `roll_calls`
-- `votes`
-- `documents`
-- `ingest_issues`
+## Derived layer (gold)
 
-## Planned Additions
-- `legislators`
-- `committees`
-- `committee_memberships`
-- `committee_meetings`
-- `committee_meeting_committees`
-- `committee_meeting_items`
-- `bill_outcomes`
-- `bill_categories`
-- `ingest_runs`
-- `ingest_watermarks`
+| Object | Kind | Derived from | Rebuilt |
+|---|---|---|---|
+| `v_bill_topics` | view | `bill_categories` referral text | live (view) |
+| `v_bill_latest_outcomes` | view | `bill_outcomes` | live (view) |
+| `v_legislator_stats` | view | sponsors/votes/memberships | live (view) |
+| `v_committee_activity` | view | meetings/items | live (view) |
+| `bill_text_fts` | FTS5 table | bills + latest text version per family | end of each ingest |
+| `ai_summaries` | table | LLM generation over bill/legislator data | `api/ai_summaries.py`, hash-gated |
+
+## Operations tables
+
+- `ingest_runs` — run lifecycle + DQ results (feeds the freshness banner)
+- `ingest_watermarks` — incremental cursors (incl. notifications watermark)
+- `ingest_issues` — per-bill soft errors
+
+## Bronze database (`wa_leg_raw.sqlite`)
+
+- `raw_payloads` — every WA web-service response, zlib-compressed, deduped by
+  request + content hash. Enables schema replay without re-fetching the API.
+
+## Write ownership
+
+- Python pipelines write everything except the four `app_*` tables; Next.js
+  writes accounts/sessions/follows/notification-reads and reads everything
+  else through a read-only connection.
